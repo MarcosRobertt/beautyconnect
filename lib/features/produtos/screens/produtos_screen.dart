@@ -28,12 +28,14 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
   // Filtros da Vitrine
   String _searchQuery = '';
   String _categoriaSelecionadaVitrine = 'Todas';
+  String _subcategoriaSelecionadaVitrine = 'Todas';
   
   // Filtros do Histórico de Vendas
   DateTime? _diaFiltroVendas;
   String _categoriaSelecionadaVendas = 'Todas';
 
   final List<String> _categorias = ['Todas', 'Joias', 'Produtos de Beleza', 'Outros'];
+  final List<String> _subcategorias = ['Todas', 'Revenda', 'Própria'];
 
   void _abrirFormulario({Produto? produto}) {
     showModalBottomSheet(
@@ -142,7 +144,8 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                 final produtosFiltrados = produtos.where((p) {
                   final matchNome = p.nome.toLowerCase().contains(_searchQuery.toLowerCase());
                   final matchCategoria = _categoriaSelecionadaVitrine == 'Todas' || p.categoria == _categoriaSelecionadaVitrine;
-                  return matchNome && matchCategoria;
+                  final matchSubcategoria = _subcategoriaSelecionadaVitrine == 'Todas' || p.subcategoria == _subcategoriaSelecionadaVitrine;
+                  return matchNome && matchCategoria && matchSubcategoria;
                 }).toList();
 
                 double capitalInvestido = 0; double potencialVenda = 0;
@@ -158,6 +161,17 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                         itemBuilder: (context, index) {
                           final cat = _categorias[index]; final isSelected = _categoriaSelecionadaVitrine == cat;
                           return Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(cat, style: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)), selected: isSelected, selectedColor: _primaryColor, backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: _borderAccent)), onSelected: (selected) { if(selected) setState(() => _categoriaSelecionadaVitrine = cat); }));
+                        },
+                      ),
+                    ),
+                    // 🏷️ FILTRO DE SUBCATEGORIA (Revenda / Própria)
+                    SizedBox(
+                      height: 40,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), itemCount: _subcategorias.length,
+                        itemBuilder: (context, index) {
+                          final sub = _subcategorias[index]; final isSelected = _subcategoriaSelecionadaVitrine == sub;
+                          return Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(sub == 'Todas' ? 'Todas as origens' : sub, style: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, fontSize: 12)), selected: isSelected, selectedColor: _primaryColor, backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: _borderAccent)), onSelected: (selected) { if(selected) setState(() => _subcategoriaSelecionadaVitrine = sub); }));
                         },
                       ),
                     ),
@@ -192,7 +206,16 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(p.nome, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                        Container(margin: const EdgeInsets.only(top: 2, bottom: 4), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(4)), child: Text(p.categoria, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade700))),
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 2, bottom: 4),
+                                          child: Wrap(
+                                            spacing: 4, runSpacing: 4,
+                                            children: [
+                                              Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(4)), child: Text(p.categoria, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade700))),
+                                              Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: p.subcategoria == 'Própria' ? Colors.purple.shade50 : _lightAccent, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.subcategoria == 'Própria' ? Colors.purple.shade100 : _borderAccent)), child: Text(p.subcategoria, style: TextStyle(fontSize: 10, color: p.subcategoria == 'Própria' ? Colors.purple.shade700 : _primaryColor, fontWeight: FontWeight.w600))),
+                                            ],
+                                          ),
+                                        ),
                                         Text(semEstoque ? '⚠️ SEM ESTOQUE' : '📦 Estoque: ${p.estoque} un', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: semEstoque ? Colors.red : Colors.blueGrey)),
                                         _buildValidadeBadge(p), 
                                       ],
@@ -589,6 +612,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
   
   String _emojiSelecionado = '🛍️';
   String _categoriaSelecionada = 'Joias'; 
+  String _subcategoriaSelecionada = 'Revenda';
   DateTime _dataCompra = DateTime.now(); 
   
   bool _temValidade = false;
@@ -599,6 +623,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
 
   final List<String> _opcoesEmojis = ['🛍️', '💅', '🧴', '💄', '💍', '💎', '🎀', '✨', '🎁', '🧼'];
   final List<String> _categoriasForm = ['Joias', 'Produtos de Beleza', 'Outros'];
+  final List<String> _subcategoriasForm = ['Revenda', 'Própria'];
 
   @override
   void initState() {
@@ -610,6 +635,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
       _vendaController.text = p.precoVenda.toStringAsFixed(2).replaceAll('.', ',');
       _estoqueController.text = p.estoque.toString();
       _categoriaSelecionada = _categoriasForm.contains(p.categoria) ? p.categoria : 'Outros';
+      _subcategoriaSelecionada = _subcategoriasForm.contains(p.subcategoria) ? p.subcategoria : 'Revenda';
       _dataCompra = p.dataCompra;
       _temValidade = p.temValidade;
       if (p.dataValidade != null) _dataValidade = p.dataValidade!;
@@ -634,6 +660,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
       precoVenda: vendaParse,
       estoque: estoqueParse,
       categoria: _categoriaSelecionada, 
+      subcategoria: _subcategoriaSelecionada,
       dataCompra: _dataCompra,  
       temValidade: _temValidade,
       dataValidade: _temValidade ? _dataValidade : null,
@@ -667,6 +694,15 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
             decoration: const InputDecoration(labelText: 'Categoria', border: OutlineInputBorder()),
             items: _categoriasForm.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
             onChanged: (val) => setState(() => _categoriaSelecionada = val!),
+          ),
+          const SizedBox(height: 16),
+
+          // 🏷️ SUBCATEGORIA (ORIGEM DO PRODUTO)
+          DropdownButtonFormField<String>(
+            value: _subcategoriaSelecionada,
+            decoration: const InputDecoration(labelText: 'Subcategoria (origem)', border: OutlineInputBorder()),
+            items: _subcategoriasForm.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+            onChanged: (val) => setState(() => _subcategoriaSelecionada = val!),
           ),
           const SizedBox(height: 16),
           
