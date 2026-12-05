@@ -6,6 +6,7 @@ class Produto {
   final double precoVenda;
   final int estoque;
   final String categoria;
+  final String subcategoria; // 🏷️ NOVO: 'Revenda' ou 'Própria'
   final DateTime dataCompra;
   final bool temValidade; // 📅 NOVO
   final DateTime? dataValidade; // 📅 NOVO
@@ -18,6 +19,7 @@ class Produto {
     required this.precoVenda,
     required this.estoque,
     required this.categoria,
+    this.subcategoria = 'Revenda',
     required this.dataCompra,
     required this.temValidade,
     this.dataValidade,
@@ -31,6 +33,7 @@ class Produto {
       'precoVenda': precoVenda,
       'estoque': estoque,
       'categoria': categoria,
+      'subcategoria': subcategoria,
       'dataCompra': dataCompra.toIso8601String(),
       'temValidade': temValidade,
       'dataValidade': dataValidade?.toIso8601String(),
@@ -46,6 +49,8 @@ class Produto {
       precoVenda: (map['precoVenda'] ?? 0.0).toDouble(),
       estoque: map['estoque'] ?? 0,
       categoria: map['categoria'] ?? 'Outros',
+      // 🛡️ MITIGAÇÃO: Produtos velhos (sem o campo) assumem 'Revenda'
+      subcategoria: map['subcategoria'] ?? 'Revenda',
       dataCompra: map['dataCompra'] != null ? DateTime.parse(map['dataCompra']) : DateTime.now(),
       // 🛡️ MITIGAÇÃO: Produtos velhos assumem que não têm validade marcada
       temValidade: map['temValidade'] ?? false,
