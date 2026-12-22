@@ -11,14 +11,19 @@ class DespesasScreen extends ConsumerStatefulWidget {
 }
 
 class _DespesasScreenState extends ConsumerState<DespesasScreen> {
-  DateTime _mesSelecionado = DateTime.now();
-  String _filtroStatus = 'TODAS'; 
+  DateTime _mesSelecionado = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  String _filtroStatus = 'TODAS';
   String _filtroCategoria = 'TODAS';
-  
-  // 🎯 NOVO: Controlador para a barra de pesquisa
+
+  // 🎨 IDENTIDADE VISUAL (VERDE CONDEZA)
+  final Color _primaryColor = const Color(0xFF627970);
+  final Color _lightAccent = const Color(0xFFEAF0EE);
+  final Color _borderAccent = const Color(0xFFC4D1CC);
+
+  // 🎯 Controlador para a barra de pesquisa
   final TextEditingController _buscaController = TextEditingController();
 
-  // 🛡️ A NOVA CATEGORIA ESTÁ AQUI
+  // 🛡️ Categorias da tela
   final List<String> _categorias = [
     'Insumos Studio',
     'Insumos de Atendimento',
@@ -29,7 +34,7 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
     'Sistemas & Operacional',
     'Retirada & Pró-Labore',
     'Despesas Gerais',
-    'Ajuste de Caixa / Estorno', 
+    'Ajuste de Caixa / Estorno',
   ];
 
   @override
@@ -37,11 +42,261 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
     super.initState();
     Future.microtask(() => ref.read(despesaControllerProvider.notifier).carregarDespesasMes(_mesSelecionado));
   }
-  
+
   @override
   void dispose() {
     _buscaController.dispose();
     super.dispose();
+  }
+
+  int _contarFiltrosAtivos() {
+    int total = 0;
+    if (_filtroStatus != 'TODAS') total++;
+    if (_filtroCategoria != 'TODAS') total++;
+    return total;
+  }
+
+  String _textoStatusChip() {
+    if (_filtroStatus == 'PAGAS') return 'Apenas Pagas';
+    if (_filtroStatus == 'NAO_PAGAS') return 'Apenas Não Pagas';
+    return 'Todas';
+  }
+
+  Widget _buildChipFiltroAtivo(String label, VoidCallback onRemove) {
+    return Container(
+      margin: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: _lightAccent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _borderAccent),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _primaryColor),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: onRemove,
+            child: Icon(Icons.close, size: 15, color: _primaryColor),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _selecionarMesNoCalendario() async {
+    final dataSelecionada = await showDatePicker(
+      context: context,
+      initialDate: _mesSelecionado,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'IR PARA O MÊS',
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: ColorScheme.light(primary: _primaryColor),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (dataSelecionada != null && mounted) {
+      final novoMes = DateTime(dataSelecionada.year, dataSelecionada.month, 1);
+      setState(() => _mesSelecionado = novoMes);
+      ref.read(despesaControllerProvider.notifier).carregarDespesasMes(novoMes);
+    }
+  }
+
+  void _abrirModalFiltros() {
+    String tempStatus = _filtroStatus;
+    String tempCategoria = _filtroCategoria;
+
+    final opcoesStatus = [
+      {'id': 'TODAS', 'label': 'Todas'},
+      {'id': 'PAGAS', 'label': 'Apenas Pagas'},
+      {'id': 'NAO_PAGAS', 'label': 'Apenas Não Pagas'},
+    ];
+
+    final opcoesCategorias = ['TODAS', ..._categorias];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+                ),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.only(
+                    left: 20,
+                    right: 20,
+                    top: 12,
+                    bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Filtrar Despesas',
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _primaryColor),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.black54),
+                            onPressed: () => Navigator.pop(modalContext),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // STATUS
+                      const Text('Status', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: opcoesStatus.map((op) {
+                          final id = op['id']!;
+                          final label = op['label']!;
+                          final isSelected = tempStatus == id;
+                          return ChoiceChip(
+                            label: Text(
+                              label,
+                              style: TextStyle(
+                                color: isSelected ? Colors.white : Colors.black87,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                fontSize: 12,
+                              ),
+                            ),
+                            selected: isSelected,
+                            showCheckmark: false,
+                            selectedColor: _primaryColor,
+                            backgroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              side: BorderSide(color: isSelected ? _primaryColor : _borderAccent),
+                            ),
+                            onSelected: (selected) {
+                              if (selected) setModalState(() => tempStatus = id);
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // CATEGORIA
+                      const Text('Categoria', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: opcoesCategorias.map((cat) {
+                          final isSelected = tempCategoria == cat;
+                          final label = cat == 'TODAS' ? 'Todas as Categorias' : cat;
+                          return ChoiceChip(
+                            label: Text(
+                              label,
+                              style: TextStyle(
+                                color: isSelected ? Colors.white : Colors.black87,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                fontSize: 12,
+                              ),
+                            ),
+                            selected: isSelected,
+                            showCheckmark: false,
+                            selectedColor: _primaryColor,
+                            backgroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              side: BorderSide(color: isSelected ? _primaryColor : _borderAccent),
+                            ),
+                            onSelected: (selected) {
+                              if (selected) setModalState(() => tempCategoria = cat);
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 24),
+
+                      // AÇÕES DO MODAL
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _primaryColor,
+                                side: BorderSide(color: _primaryColor),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                              ),
+                              onPressed: () {
+                                setModalState(() {
+                                  tempStatus = 'TODAS';
+                                  tempCategoria = 'TODAS';
+                                });
+                                setState(() {
+                                  _filtroStatus = 'TODAS';
+                                  _filtroCategoria = 'TODAS';
+                                });
+                              },
+                              child: const Text('Limpar', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _primaryColor,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _filtroStatus = tempStatus;
+                                  _filtroCategoria = tempCategoria;
+                                });
+                                Navigator.pop(modalContext);
+                              },
+                              child: const Text('Aplicar Filtros', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _abrirModalNovaDespesa() {
@@ -59,11 +314,11 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (context) => _FormularioDespesa(
-        categorias: _categorias, 
+        categorias: _categorias,
         mesReferencia: _mesSelecionado,
         despesaEdit: despesa,
         onExcluir: () {
-          Navigator.pop(context); 
+          Navigator.pop(context);
           _confirmarExclusao(despesa.id);
         },
         onCopiar: () async {
@@ -101,9 +356,9 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
     if (d.status == 'PAGO') {
       final atualizada = Despesa(
         id: d.id, descricao: d.descricao, valor: d.valor, categoria: d.categoria,
-        tipo: d.tipo, dataVencimento: d.dataVencimento, 
-        dataPagamento: null, status: 'PENDENTE', 
-        parcelaAtual: d.parcelaAtual, totalParcelas: d.totalParcelas, 
+        tipo: d.tipo, dataVencimento: d.dataVencimento,
+        dataPagamento: null, status: 'PENDENTE',
+        parcelaAtual: d.parcelaAtual, totalParcelas: d.totalParcelas,
         idAgrupador: d.idAgrupador, formaPagamento: null,
       );
       ref.read(despesaControllerProvider.notifier).salvarDespesa(atualizada).then((_) {
@@ -111,7 +366,7 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
       });
     } else {
       String formaSelecionada = 'Pix';
-      final List<String> formas = ['Pix', 'Dinheiro', 'Cartão de Débito', 'Cartão de Crédito','Boleto', 'Outros'];
+      final List<String> formas = ['Pix', 'Dinheiro', 'Cartão de Débito', 'Cartão de Crédito', 'Boleto', 'Outros'];
 
       showDialog(
         context: context,
@@ -134,7 +389,7 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
                     const SizedBox(height: 16),
                     DropdownButtonFormField<String>(
                       decoration: const InputDecoration(
-                        labelText: 'Forma de Pagamento', 
+                        labelText: 'Forma de Pagamento',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.payments_outlined),
                       ),
@@ -153,17 +408,17 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
                     style: FilledButton.styleFrom(backgroundColor: Colors.green),
                     onPressed: () {
                       Navigator.pop(ctx);
-                      
+
                       final atualizada = Despesa(
                         id: d.id, descricao: d.descricao, valor: d.valor, categoria: d.categoria,
-                        tipo: d.tipo, dataVencimento: d.dataVencimento, 
-                        dataPagamento: DateTime.now(), 
-                        status: 'PAGO', 
-                        parcelaAtual: d.parcelaAtual, totalParcelas: d.totalParcelas, 
-                        idAgrupador: d.idAgrupador, 
-                        formaPagamento: formaSelecionada, 
+                        tipo: d.tipo, dataVencimento: d.dataVencimento,
+                        dataPagamento: DateTime.now(),
+                        status: 'PAGO',
+                        parcelaAtual: d.parcelaAtual, totalParcelas: d.totalParcelas,
+                        idAgrupador: d.idAgrupador,
+                        formaPagamento: formaSelecionada,
                       );
-                      
+
                       ref.read(despesaControllerProvider.notifier).salvarDespesa(atualizada).then((_) {
                         ref.read(despesaControllerProvider.notifier).carregarDespesasMes(_mesSelecionado);
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Despesa paga com sucesso!'), backgroundColor: Colors.green));
@@ -182,38 +437,35 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const primaryColor = Color(0xFF627970); // 🟢 Atualizado para Verde Condeza
     final despesasAsync = ref.watch(despesaControllerProvider);
+    final filtrosAtivos = _contarFiltrosAtivos();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8F4), // 🟢 Atualizado para Fundo Creme Condeza
+      backgroundColor: const Color(0xFFF7F8F4), // Fundo Creme Condeza
       appBar: AppBar(
         title: const Text('Gestão de Despesas', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
         backgroundColor: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.3),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add_circle, color: primaryColor, size: 28),
+            icon: Icon(Icons.add_circle, color: _primaryColor, size: 28),
             onPressed: _abrirModalNovaDespesa,
           )
         ],
       ),
       body: despesasAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator(color: primaryColor)),
+        loading: () => Center(child: CircularProgressIndicator(color: _primaryColor)),
         error: (e, _) => Center(child: Text('Erro: $e')),
         data: (despesasRaw) {
-          
           final textoBusca = _buscaController.text.trim().toLowerCase();
-          
+
           final despesasFiltradas = despesasRaw.where((d) {
-            // Filtro por Nome
             final bateNome = textoBusca.isEmpty || d.descricao.toLowerCase().contains(textoBusca);
-            
-            // Filtros Originais
+
             final bateStatus = _filtroStatus == 'TODAS' ||
                 (_filtroStatus == 'PAGAS' && d.status == 'PAGO') ||
                 (_filtroStatus == 'NAO_PAGAS' && d.status == 'PENDENTE');
             final bateCategoria = _filtroCategoria == 'TODAS' || d.categoria == _filtroCategoria;
-            
+
             return bateNome && bateStatus && bateCategoria;
           }).toList();
 
@@ -224,86 +476,155 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
 
           return Column(
             children: [
+              // 📅 SELETOR DE MÊS COM CALENDÁRIO
               Container(
-                padding: const EdgeInsets.all(16),
+                color: Colors.white,
+                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      icon: Icon(Icons.chevron_left, color: _primaryColor),
+                      onPressed: () {
+                        final novoMes = DateTime(_mesSelecionado.year, _mesSelecionado.month - 1, 1);
+                        setState(() => _mesSelecionado = novoMes);
+                        ref.read(despesaControllerProvider.notifier).carregarDespesasMes(novoMes);
+                      },
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _selecionarMesNoCalendario,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.calendar_month_outlined, size: 18, color: _primaryColor),
+                            const SizedBox(width: 6),
+                            Text(
+                              DateFormat('MMMM yyyy', 'pt_BR').format(_mesSelecionado).toUpperCase(),
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _primaryColor),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(Icons.arrow_drop_down, color: _primaryColor),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.chevron_right, color: _primaryColor),
+                      onPressed: () {
+                        final novoMes = DateTime(_mesSelecionado.year, _mesSelecionado.month + 1, 1);
+                        setState(() => _mesSelecionado = novoMes);
+                        ref.read(despesaControllerProvider.notifier).carregarDespesasMes(novoMes);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 color: Colors.white,
                 child: Column(
                   children: [
-                    // 🎯 NOVA BARRA DE PESQUISA
-                    TextField(
-                      controller: _buscaController,
-                      decoration: InputDecoration(
-                        hintText: 'Buscar despesa pelo nome...',
-                        prefixIcon: const Icon(Icons.search, color: primaryColor),
-                        suffixIcon: textoBusca.isNotEmpty 
-                          ? IconButton(icon: const Icon(Icons.clear, color: Colors.grey), onPressed: () { _buscaController.clear(); setState(() {}); }) 
-                          : null,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey.shade300)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: primaryColor)),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                        filled: true,
-                        fillColor: const Color(0xFFF7F8F4),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    const SizedBox(height: 12),
-                    
+                    // 🔍 BUSCA + BOTÃO DE FILTROS COMPACTO
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            IconButton(icon: const Icon(Icons.chevron_left), onPressed: () {
-                              setState(() => _mesSelecionado = DateTime(_mesSelecionado.year, _mesSelecionado.month - 1));
-                              ref.read(despesaControllerProvider.notifier).carregarDespesasMes(_mesSelecionado);
-                            }),
-                            Text(
-                              DateFormat('MMMM yyyy', 'pt_BR').format(_mesSelecionado).toUpperCase(),
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        Expanded(
+                          child: TextField(
+                            controller: _buscaController,
+                            decoration: InputDecoration(
+                              hintText: 'Buscar despesa pelo nome...',
+                              prefixIcon: Icon(Icons.search, color: _primaryColor),
+                              suffixIcon: textoBusca.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear, color: Colors.grey),
+                                      onPressed: () {
+                                        _buscaController.clear();
+                                        setState(() {});
+                                      },
+                                    )
+                                  : null,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: _borderAccent),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: _borderAccent),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: _primaryColor, width: 1.5),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                              filled: true,
+                              fillColor: const Color(0xFFF7F8F4),
                             ),
-                            IconButton(icon: const Icon(Icons.chevron_right), onPressed: () {
-                              setState(() => _mesSelecionado = DateTime(_mesSelecionado.year, _mesSelecionado.month + 1));
-                              ref.read(despesaControllerProvider.notifier).carregarDespesasMes(_mesSelecionado);
-                            }),
-                          ],
+                            onChanged: (_) => setState(() {}),
+                          ),
                         ),
-                        Row(
-                          children: [
-                            PopupMenuButton<String>(
-                              initialValue: _filtroCategoria,
-                              icon: Icon(Icons.category_outlined, color: _filtroCategoria != 'TODAS' ? primaryColor : Colors.grey),
-                              tooltip: 'Filtrar Categoria',
-                              onSelected: (val) => setState(() => _filtroCategoria = val),
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(value: 'TODAS', child: Text('Todas as Categorias')),
-                                const PopupMenuDivider(),
-                                ..._categorias.map((c) => PopupMenuItem(value: c, child: Text(c))),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          height: 48,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _primaryColor,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: _abrirModalFiltros,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.tune, size: 18),
+                                const SizedBox(width: 6),
+                                const Text('Filtros', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                if (filtrosAtivos > 0) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.22),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '$filtrosAtivos',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
-                            PopupMenuButton<String>(
-                              initialValue: _filtroStatus,
-                              icon: const Icon(Icons.tune, color: primaryColor),
-                              tooltip: 'Filtrar Status',
-                              onSelected: (val) => setState(() => _filtroStatus = val),
-                              itemBuilder: (context) => const [
-                                PopupMenuItem(value: 'TODAS', child: Text('Todas as Despesas')),
-                                PopupMenuItem(value: 'PAGAS', child: Text('Apenas Pagas ✅')),
-                                PopupMenuItem(value: 'NAO_PAGAS', child: Text('Apenas Não Pagas ⏳')),
-                              ],
-                            ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
-                    if (_filtroStatus != 'TODAS' || _filtroCategoria != 'TODAS')
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8.0),
-                        child: Text(
-                          'Exibindo: ${_filtroStatus.replaceAll('_', ' ')} • $_filtroCategoria',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: primaryColor),
+
+                    // 🏷️ CHIPS ATIVOS SOB DEMANDA
+                    if (filtrosAtivos > 0) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 34,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            if (_filtroStatus != 'TODAS')
+                              _buildChipFiltroAtivo(_textoStatusChip(), () {
+                                setState(() => _filtroStatus = 'TODAS');
+                              }),
+                            if (_filtroCategoria != 'TODAS')
+                              _buildChipFiltroAtivo(_filtroCategoria, () {
+                                setState(() => _filtroCategoria = 'TODAS');
+                              }),
+                          ],
                         ),
                       ),
-                    const SizedBox(height: 8),
+                    ],
+
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(child: _CardResumo(titulo: 'Total (Filtrado)', valor: totalFiltrado, cor: Colors.blueGrey)),
@@ -324,7 +645,7 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
                           final d = despesasFiltradas[index];
                           final subtipo = d.tipo == 'PARCELADA' ? 'PARCELADA (${d.parcelaAtual}/${d.totalParcelas})' : d.tipo;
                           final pago = d.status == 'PAGO';
-                          
+
                           final txtFormaPgto = pago ? ' • 💳 ${d.formaPagamento ?? "Não informado"}' : '';
 
                           return Card(
@@ -355,7 +676,7 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
                                         const SizedBox(width: 4),
                                         Text(DateFormat('dd/MM').format(d.dataVencimento), style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
                                         const Spacer(),
-                                        
+
                                         InkWell(
                                           onTap: () => _alternarStatusPagamentoRapido(d),
                                           child: Container(
@@ -383,12 +704,12 @@ class _DespesasScreenState extends ConsumerState<DespesasScreen> {
 }
 
 class _CardResumo extends StatelessWidget {
-  final String titulo; 
-  final double valor; 
+  final String titulo;
+  final double valor;
   final Color cor;
-  
+
   const _CardResumo({required this.titulo, required this.valor, required this.cor});
-  
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -414,19 +735,19 @@ class _FormularioDespesa extends ConsumerStatefulWidget {
   final VoidCallback? onCopiar;
 
   const _FormularioDespesa({
-    required this.categorias, 
-    required this.mesReferencia, 
-    this.despesaEdit, 
-    this.onExcluir, 
+    required this.categorias,
+    required this.mesReferencia,
+    this.despesaEdit,
+    this.onExcluir,
     this.onCopiar
   });
-  
+
   @override
   ConsumerState<_FormularioDespesa> createState() => _FormularioDespesaState();
 }
 
 class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
-  String _tipo = 'REGULAR'; 
+  String _tipo = 'REGULAR';
   String? _categoriaSelecionada;
   final _descController = TextEditingController();
   final _valorController = TextEditingController();
@@ -443,7 +764,7 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
   @override
   void initState() {
     super.initState();
-    
+
     if (widget.despesaEdit != null) {
       final d = widget.despesaEdit!;
       _descController.text = d.descricao;
@@ -455,7 +776,7 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
       if (d.totalParcelas != null) {
         _parcelasController.text = d.totalParcelas.toString();
       }
-      
+
       if (d.formaPagamento != null) {
         if (!_formasDePagamentoDisponiveis.contains(d.formaPagamento)) {
           _formasDePagamentoDisponiveis.add(d.formaPagamento!);
@@ -474,17 +795,17 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
 
   void _salvar() async {
     if (_descController.text.isEmpty || _valorController.text.isEmpty || _categoriaSelecionada == null) return;
-    
+
     setState(() => _salvando = true);
     final valorStr = _valorController.text.replaceAll(',', '.');
 
     final despesa = Despesa(
-      id: widget.despesaEdit?.id ?? '', 
+      id: widget.despesaEdit?.id ?? '',
       descricao: _descController.text.trim(),
       valor: double.tryParse(valorStr) ?? 0.0,
       categoria: _categoriaSelecionada!,
       tipo: _tipo,
-      dataVencimento: _dataSelecionada, 
+      dataVencimento: _dataSelecionada,
       dataPagamento: _pago ? _dataSelecionada : null,
       status: _pago ? 'PAGO' : 'PENDENTE',
       totalParcelas: widget.despesaEdit?.totalParcelas ?? (_tipo == 'PARCELADA' ? int.tryParse(_parcelasController.text) : null),
@@ -495,14 +816,14 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
 
     await ref.read(despesaControllerProvider.notifier).salvarDespesa(despesa);
     await ref.read(despesaControllerProvider.notifier).carregarDespesasMes(widget.mesReferencia, forcarServidor: true);
-    
+
     if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final ehEdicao = widget.despesaEdit != null;
-    const primaryColor = Color(0xFF627970); // 🟢 Atualizado para Verde Condeza
+    const primaryColor = Color(0xFF627970);
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom + 20, left: 20, right: 20, top: 20),
@@ -514,7 +835,7 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                ehEdicao ? '✏️ Editar Despesa' : '➕ Nova Despesa', 
+                ehEdicao ? '✏️ Editar Despesa' : '➕ Nova Despesa',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: primaryColor)
               ),
               if (ehEdicao)
@@ -535,7 +856,7 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
             ],
           ),
           const SizedBox(height: 16),
-          
+
           InkWell(
             onTap: () async {
               final dt = await showDatePicker(
@@ -556,7 +877,7 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
             },
             child: InputDecorator(
               decoration: const InputDecoration(
-                labelText: 'Data de Vencimento (Saída do Dinheiro)', 
+                labelText: 'Data de Vencimento (Saída do Dinheiro)',
                 border: OutlineInputBorder(),
               ),
               child: Row(
@@ -571,12 +892,12 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
           const SizedBox(height: 16),
 
           TextField(
-            controller: _descController, 
-            decoration: const InputDecoration(labelText: 'Descrição', border: OutlineInputBorder()), 
+            controller: _descController,
+            decoration: const InputDecoration(labelText: 'Descrição', border: OutlineInputBorder()),
             textCapitalization: TextCapitalization.sentences
           ),
           const SizedBox(height: 16),
-          
+
           IgnorePointer(
             ignoring: ehEdicao,
             child: Opacity(
@@ -593,27 +914,27 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
             ),
           ),
           const SizedBox(height: 16),
-          
+
           Row(
             children: [
               Expanded(child: TextField(
-                controller: _valorController, 
-                decoration: const InputDecoration(labelText: 'Valor Total (R\$)', border: OutlineInputBorder()), 
+                controller: _valorController,
+                decoration: const InputDecoration(labelText: 'Valor Total (R\$)', border: OutlineInputBorder()),
                 keyboardType: const TextInputType.numberWithOptions(decimal: true)
               )),
               if (_tipo == 'PARCELADA') ...[
                 const SizedBox(width: 12),
                 Expanded(child: TextField(
-                  controller: _parcelasController, 
-                  decoration: const InputDecoration(labelText: 'Nº Parcelas', border: OutlineInputBorder()), 
+                  controller: _parcelasController,
+                  decoration: const InputDecoration(labelText: 'Nº Parcelas', border: OutlineInputBorder()),
                   keyboardType: TextInputType.number,
-                  enabled: !ehEdicao, 
+                  enabled: !ehEdicao,
                 )),
               ]
             ],
           ),
           const SizedBox(height: 16),
-          
+
           DropdownButtonFormField<String>(
             decoration: const InputDecoration(labelText: 'Categoria', border: OutlineInputBorder()),
             value: _categoriaSelecionada,
@@ -629,12 +950,12 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
             activeColor: primaryColor,
             contentPadding: EdgeInsets.zero,
           ),
-          
+
           if (_pago) ...[
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               decoration: const InputDecoration(
-                labelText: 'Forma de Pagamento', 
+                labelText: 'Forma de Pagamento',
                 border: OutlineInputBorder(),
                 prefixIcon: Icon(Icons.payments_outlined),
               ),
@@ -645,17 +966,17 @@ class _FormularioDespesaState extends ConsumerState<_FormularioDespesa> {
           ],
 
           const SizedBox(height: 24),
-          
+
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCELAR')),
               const SizedBox(width: 12),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: primaryColor), 
-                onPressed: _salvando ? null : _salvar, 
-                child: _salvando 
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) 
+                style: FilledButton.styleFrom(backgroundColor: primaryColor),
+                onPressed: _salvando ? null : _salvar,
+                child: _salvando
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : Text(ehEdicao ? 'ATUALIZAR' : 'SALVAR')
               ),
             ],
