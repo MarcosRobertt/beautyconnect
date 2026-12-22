@@ -1,10 +1,12 @@
+import 'dart:js_interop';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../clientes/controllers/cliente_controller.dart'; 
+import '../../clientes/controllers/cliente_controller.dart';
 
 import 'analise_ia_screen.dart';
 import '../../financeiro/screens/despesas_screen.dart';
@@ -12,9 +14,12 @@ import '../../financeiro/controllers/despesa_controller.dart';
 import '../../financeiro/screens/financeiro_screen.dart';
 import '../../estoque/screens/estoque_screen.dart';
 import '../controllers/backup_controller.dart';
-import '../../produtos/screens/produtos_screen.dart'; 
-import 'metas_screen.dart'; 
-import 'whatsapp_config_screen.dart'; 
+import '../../produtos/screens/produtos_screen.dart';
+import 'metas_screen.dart';
+import 'whatsapp_config_screen.dart';
+
+@JS('verificarAtualizacaoBeautyConnect')
+external void _verificarAtualizacaoBeautyConnect(bool manual);
 
 class ConfiguracoesScreen extends ConsumerWidget {
   const ConfiguracoesScreen({super.key});
@@ -28,6 +33,20 @@ class ConfiguracoesScreen extends ConsumerWidget {
     await FirebaseAuth.instance.signOut();
     if (context.mounted) {
       context.go('/login');
+    }
+  }
+
+  void _verificarAtualizacao(BuildContext context) {
+    try {
+      _verificarAtualizacaoBeautyConnect(true);
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sincronizando sistema... 🔄'),
+          duration: Duration(milliseconds: 1500),
+        ),
+      );
+      GoRouter.of(context).refresh();
     }
   }
 
@@ -54,7 +73,7 @@ class ConfiguracoesScreen extends ConsumerWidget {
               style: TextStyle(fontSize: 13, color: Colors.black87),
             ),
             const SizedBox(height: 16),
-            
+
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -138,16 +157,8 @@ class ConfiguracoesScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: Icon(Icons.refresh, color: _primaryColor),
-            tooltip: 'Sincronizar Dados',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Sincronizando sistema... 🔄'), duration: Duration(milliseconds: 1500)),
-              );
-              Future.delayed(const Duration(milliseconds: 500), () {
-                // 🚀 NOVO MODO DE REFRESH SEM DART:HTML (WebAssembly Safe)
-                GoRouter.of(context).refresh();
-              });
-            },
+            tooltip: 'Verificar Atualizações',
+            onPressed: () => _verificarAtualizacao(context),
           ),
         ],
       ),
@@ -267,13 +278,14 @@ class ConfiguracoesScreen extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.info_outline, color: Colors.blueGrey),
                   title: const Text('Sobre o App', style: TextStyle(fontWeight: FontWeight.w600)),
-                  trailing: const Text('v1.1.3', style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)), // atualiza a versão do app //
-                  onTap: () {},
+                  subtitle: const Text('Toque para verificar atualizações', style: TextStyle(fontSize: 11)),
+                  trailing: const Text('v1.1.3', style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
+                  onTap: () => _verificarAtualizacao(context),
                 ),
               ],
             ),
           ),
-          
+
           const SizedBox(height: 32),
 
           TextButton.icon(
