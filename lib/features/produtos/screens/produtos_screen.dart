@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../../clientes/controllers/cliente_controller.dart'; 
+import '../../clientes/controllers/cliente_controller.dart';
 import '../controllers/produto_controller.dart';
 import '../controllers/venda_controller.dart';
 import '../models/produto.dart';
@@ -18,24 +18,446 @@ class ProdutosScreen extends ConsumerStatefulWidget {
 
 class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
   final _moeda = NumberFormat.simpleCurrency(locale: 'pt_BR');
-  DateTime _mesFiltro = DateTime.now(); 
-  
+  DateTime _mesFiltro = DateTime.now();
+
   // 🎨 IDENTIDADE VISUAL (VERDE SÁLVIA)
-  final Color _primaryColor = const Color(0xFF3A4E40); 
-  final Color _lightAccent = const Color(0xFFE8EFEA);  
-  final Color _borderAccent = const Color(0xFFB5C4B9); 
+  final Color _primaryColor = const Color(0xFF3A4E40);
+  final Color _lightAccent = const Color(0xFFE8EFEA);
+  final Color _borderAccent = const Color(0xFFB5C4B9);
 
   // Filtros da Vitrine
   String _searchQuery = '';
   String _categoriaSelecionadaVitrine = 'Todas';
   String _subcategoriaSelecionadaVitrine = 'Todas';
-  
+  String _periodoCadastroVitrine = 'Todos';
+  DateTime? _dataCadastroInicio;
+  DateTime? _dataCadastroFim;
+
   // Filtros do Histórico de Vendas
   DateTime? _diaFiltroVendas;
   String _categoriaSelecionadaVendas = 'Todas';
 
   final List<String> _categorias = ['Todas', 'Joias', 'Produtos de Beleza', 'Outros'];
   final List<String> _subcategorias = ['Todas', 'Revenda', 'Própria'];
+
+  int _contarFiltrosAtivosVitrine() {
+    int total = 0;
+    if (_categoriaSelecionadaVitrine != 'Todas') total++;
+    if (_subcategoriaSelecionadaVitrine != 'Todas') total++;
+    if (_dataCadastroInicio != null || _dataCadastroFim != null) total++;
+    return total;
+  }
+
+  String _textoChipDataVitrine() {
+    if (_periodoCadastroVitrine == '7dias') return 'Últimos 7 dias';
+    if (_periodoCadastroVitrine == '30dias') return 'Últimos 30 dias';
+    if (_periodoCadastroVitrine == 'esteMes') return 'Este mês';
+    if (_dataCadastroInicio != null && _dataCadastroFim != null) {
+      return '${DateFormat('dd/MM/yy').format(_dataCadastroInicio!)} - ${DateFormat('dd/MM/yy').format(_dataCadastroFim!)}';
+    }
+    if (_dataCadastroInicio != null) {
+      return 'A partir de ${DateFormat('dd/MM/yy').format(_dataCadastroInicio!)}';
+    }
+    if (_dataCadastroFim != null) {
+      return 'Até ${DateFormat('dd/MM/yy').format(_dataCadastroFim!)}';
+    }
+    return '';
+  }
+
+  Widget _buildChipFiltroAtivo(String label, VoidCallback onRemove) {
+    return Container(
+      margin: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: _lightAccent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _borderAccent),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _primaryColor),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: onRemove,
+            child: Icon(Icons.close, size: 15, color: _primaryColor),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _abrirModalFiltrosVitrine() {
+    String tempCategoria = _categoriaSelecionadaVitrine;
+    String tempSubcategoria = _subcategoriaSelecionadaVitrine;
+    String tempPeriodo = _periodoCadastroVitrine;
+    DateTime? tempInicio = _dataCadastroInicio;
+    DateTime? tempFim = _dataCadastroFim;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            void selecionarPeriodo(String periodo) {
+              final agora = DateTime.now();
+              final hoje = DateTime(agora.year, agora.month, agora.day);
+              setModalState(() {
+                tempPeriodo = periodo;
+                if (periodo == 'Todos') {
+                  tempInicio = null;
+                  tempFim = null;
+                } else if (periodo == '7dias') {
+                  tempFim = hoje;
+                  tempInicio = hoje.subtract(const Duration(days: 6));
+                } else if (periodo == '30dias') {
+                  tempFim = hoje;
+                  tempInicio = hoje.subtract(const Duration(days: 29));
+                } else if (periodo == 'esteMes') {
+                  tempInicio = DateTime(agora.year, agora.month, 1);
+                  tempFim = DateTime(agora.year, agora.month + 1, 0);
+                }
+              });
+            }
+
+            final opcoesPeriodo = [
+              {'id': 'Todos', 'label': 'Todos'},
+              {'id': '7dias', 'label': 'Últimos 7 dias'},
+              {'id': '30dias', 'label': 'Últimos 30 dias'},
+              {'id': 'esteMes', 'label': 'Este mês'},
+            ];
+
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 12,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Filtrar Vitrine',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _primaryColor),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.black54),
+                          onPressed: () => Navigator.pop(modalContext),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // CATEGORIA
+                    const Text('Categoria', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _categorias.map((cat) {
+                        final isSelected = tempCategoria == cat;
+                        return ChoiceChip(
+                          label: Text(
+                            cat,
+                            style: TextStyle(
+                              color: isSelected ? Colors.white : Colors.black87,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              fontSize: 12,
+                            ),
+                          ),
+                          selected: isSelected,
+                          showCheckmark: false,
+                          selectedColor: _primaryColor,
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: BorderSide(color: isSelected ? _primaryColor : _borderAccent),
+                          ),
+                          onSelected: (selected) {
+                            if (selected) setModalState(() => tempCategoria = cat);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // ORIGEM (SUBCATEGORIA)
+                    const Text('Origem', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _subcategorias.map((sub) {
+                        final isSelected = tempSubcategoria == sub;
+                        return ChoiceChip(
+                          label: Text(
+                            sub == 'Todas' ? 'Todas as origens' : sub,
+                            style: TextStyle(
+                              color: isSelected ? Colors.white : Colors.black87,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              fontSize: 12,
+                            ),
+                          ),
+                          selected: isSelected,
+                          showCheckmark: false,
+                          selectedColor: _primaryColor,
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: BorderSide(color: isSelected ? _primaryColor : _borderAccent),
+                          ),
+                          onSelected: (selected) {
+                            if (selected) setModalState(() => tempSubcategoria = sub);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // DATA DE CADASTRO
+                    const Text('Data de Cadastro', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: opcoesPeriodo.map((op) {
+                        final id = op['id']!;
+                        final label = op['label']!;
+                        final isSelected = tempPeriodo == id;
+                        return ChoiceChip(
+                          label: Text(
+                            label,
+                            style: TextStyle(
+                              color: isSelected ? Colors.white : Colors.black87,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              fontSize: 12,
+                            ),
+                          ),
+                          selected: isSelected,
+                          showCheckmark: false,
+                          selectedColor: _primaryColor,
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: BorderSide(color: isSelected ? _primaryColor : _borderAccent),
+                          ),
+                          onSelected: (selected) {
+                            if (selected) selecionarPeriodo(id);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // INTERVALO PERSONALIZADO (DE / ATÉ)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: tempInicio ?? DateTime.now(),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                                builder: (context, child) {
+                                  return Theme(
+                                    data: Theme.of(context).copyWith(
+                                      colorScheme: ColorScheme.light(primary: _primaryColor),
+                                    ),
+                                    child: child!,
+                                  );
+                                },
+                              );
+                              if (picked != null && ctx.mounted) {
+                                setModalState(() {
+                                  tempInicio = picked;
+                                  if (tempFim != null && tempFim!.isBefore(picked)) {
+                                    tempFim = picked;
+                                  }
+                                  tempPeriodo = 'personalizado';
+                                });
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: tempInicio != null ? _primaryColor : _borderAccent),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      tempInicio != null
+                                          ? 'De: ${DateFormat('dd/MM/yyyy').format(tempInicio!)}'
+                                          : 'De: --/--/----',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: tempInicio != null ? Colors.black87 : Colors.grey.shade600,
+                                        fontWeight: tempInicio != null ? FontWeight.w600 : FontWeight.normal,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Icon(Icons.calendar_today_outlined, size: 16, color: _primaryColor),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: tempFim ?? tempInicio ?? DateTime.now(),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                                builder: (context, child) {
+                                  return Theme(
+                                    data: Theme.of(context).copyWith(
+                                      colorScheme: ColorScheme.light(primary: _primaryColor),
+                                    ),
+                                    child: child!,
+                                  );
+                                },
+                              );
+                              if (picked != null && ctx.mounted) {
+                                setModalState(() {
+                                  tempFim = picked;
+                                  if (tempInicio != null && tempInicio!.isAfter(picked)) {
+                                    tempInicio = picked;
+                                  }
+                                  tempPeriodo = 'personalizado';
+                                });
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: tempFim != null ? _primaryColor : _borderAccent),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      tempFim != null
+                                          ? 'Até: ${DateFormat('dd/MM/yyyy').format(tempFim!)}'
+                                          : 'Até: --/--/----',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: tempFim != null ? Colors.black87 : Colors.grey.shade600,
+                                        fontWeight: tempFim != null ? FontWeight.w600 : FontWeight.normal,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Icon(Icons.calendar_today_outlined, size: 16, color: _primaryColor),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    // AÇÕES DO MODAL
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _primaryColor,
+                              side: BorderSide(color: _primaryColor),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                            ),
+                            onPressed: () {
+                              setModalState(() {
+                                tempCategoria = 'Todas';
+                                tempSubcategoria = 'Todas';
+                                tempPeriodo = 'Todos';
+                                tempInicio = null;
+                                tempFim = null;
+                              });
+                              setState(() {
+                                _categoriaSelecionadaVitrine = 'Todas';
+                                _subcategoriaSelecionadaVitrine = 'Todas';
+                                _periodoCadastroVitrine = 'Todos';
+                                _dataCadastroInicio = null;
+                                _dataCadastroFim = null;
+                              });
+                            },
+                            child: const Text('Limpar', style: TextStyle(fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _primaryColor,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _categoriaSelecionadaVitrine = tempCategoria;
+                                _subcategoriaSelecionadaVitrine = tempSubcategoria;
+                                _periodoCadastroVitrine = tempPeriodo;
+                                _dataCadastroInicio = tempInicio;
+                                _dataCadastroFim = tempFim;
+                              });
+                              Navigator.pop(modalContext);
+                            },
+                            child: const Text('Aplicar Filtros', style: TextStyle(fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 
   void _abrirFormulario({Produto? produto}) {
     showModalBottomSheet(
@@ -93,7 +515,7 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
 
   Widget _buildValidadeBadge(Produto p) {
     if (!p.temValidade || p.dataValidade == null) return const SizedBox.shrink();
-    
+
     final hoje = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
     final venc = DateTime(p.dataValidade!.year, p.dataValidade!.month, p.dataValidade!.day);
     final diasRestantes = venc.difference(hoje).inDays;
@@ -136,49 +558,142 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
         body: TabBarView(
           children: [
             // ==========================================
-            // ABA 1: VITRINE
+            // ABA 1: VITRINE (NOVA VISÃO DE FILTROS)
             // ==========================================
             produtosAsync.when(
-              loading: () => Center(child: CircularProgressIndicator(color: _primaryColor)), error: (e, _) => Center(child: Text('Erro: $e')),
+              loading: () => Center(child: CircularProgressIndicator(color: _primaryColor)),
+              error: (e, _) => Center(child: Text('Erro: $e')),
               data: (produtos) {
+                final filtrosAtivos = _contarFiltrosAtivosVitrine();
+
                 final produtosFiltrados = produtos.where((p) {
                   final matchNome = p.nome.toLowerCase().contains(_searchQuery.toLowerCase());
                   final matchCategoria = _categoriaSelecionadaVitrine == 'Todas' || p.categoria == _categoriaSelecionadaVitrine;
                   final matchSubcategoria = _subcategoriaSelecionadaVitrine == 'Todas' || p.subcategoria == _subcategoriaSelecionadaVitrine;
-                  return matchNome && matchCategoria && matchSubcategoria;
+
+                  bool matchDataCadastro = true;
+                  if (_dataCadastroInicio != null) {
+                    final inicioDia = DateTime(_dataCadastroInicio!.year, _dataCadastroInicio!.month, _dataCadastroInicio!.day);
+                    if (p.dataCompra.isBefore(inicioDia)) matchDataCadastro = false;
+                  }
+                  if (_dataCadastroFim != null) {
+                    final fimDia = DateTime(_dataCadastroFim!.year, _dataCadastroFim!.month, _dataCadastroFim!.day, 23, 59, 59, 999);
+                    if (p.dataCompra.isAfter(fimDia)) matchDataCadastro = false;
+                  }
+
+                  return matchNome && matchCategoria && matchSubcategoria && matchDataCadastro;
                 }).toList();
 
-                double capitalInvestido = 0; double potencialVenda = 0;
-                for (var p in produtosFiltrados) { capitalInvestido += (p.custo * p.estoque); potencialVenda += (p.precoVenda * p.estoque); }
+                double capitalInvestido = 0;
+                double potencialVenda = 0;
+                for (var p in produtosFiltrados) {
+                  capitalInvestido += (p.custo * p.estoque);
+                  potencialVenda += (p.precoVenda * p.estoque);
+                }
 
                 return Column(
                   children: [
-                    Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 8), child: TextField(onChanged: (val) => setState(() => _searchQuery = val), decoration: InputDecoration(hintText: 'Pesquisar produto...', prefixIcon: const Icon(Icons.search), filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderAccent)), contentPadding: const EdgeInsets.symmetric(vertical: 0)))),
-                    SizedBox(
-                      height: 40,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), itemCount: _categorias.length,
-                        itemBuilder: (context, index) {
-                          final cat = _categorias[index]; final isSelected = _categoriaSelecionadaVitrine == cat;
-                          return Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(cat, style: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)), selected: isSelected, selectedColor: _primaryColor, backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: _borderAccent)), onSelected: (selected) { if(selected) setState(() => _categoriaSelecionadaVitrine = cat); }));
-                        },
-                      ),
-                    ),
-                    // 🏷️ FILTRO DE SUBCATEGORIA (Revenda / Própria)
-                    SizedBox(
-                      height: 40,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), itemCount: _subcategorias.length,
-                        itemBuilder: (context, index) {
-                          final sub = _subcategorias[index]; final isSelected = _subcategoriaSelecionadaVitrine == sub;
-                          return Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(sub == 'Todas' ? 'Todas as origens' : sub, style: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, fontSize: 12)), selected: isSelected, selectedColor: _primaryColor, backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: _borderAccent)), onSelected: (selected) { if(selected) setState(() => _subcategoriaSelecionadaVitrine = sub); }));
-                        },
-                      ),
-                    ),
+                    // 🔍 BUSCA + BOTÃO DE FILTROS COMPACTO
                     Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              onChanged: (val) => setState(() => _searchQuery = val),
+                              decoration: InputDecoration(
+                                hintText: 'Pesquisar produto...',
+                                prefixIcon: const Icon(Icons.search),
+                                filled: true,
+                                fillColor: Colors.white,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: _borderAccent),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: _borderAccent),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: _primaryColor, width: 1.5),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 48,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _primaryColor,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: _abrirModalFiltrosVitrine,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.tune, size: 18),
+                                  const SizedBox(width: 6),
+                                  const Text('Filtros', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                  if (filtrosAtivos > 0) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.22),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '$filtrosAtivos',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // 🏷️ CHIPS ATIVOS (SÓ APARECEM QUANDO HÁ FILTRO APLICADO)
+                    if (filtrosAtivos > 0)
+                      SizedBox(
+                        height: 36,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          children: [
+                            if (_categoriaSelecionadaVitrine != 'Todas')
+                              _buildChipFiltroAtivo(_categoriaSelecionadaVitrine, () {
+                                setState(() => _categoriaSelecionadaVitrine = 'Todas');
+                              }),
+                            if (_subcategoriaSelecionadaVitrine != 'Todas')
+                              _buildChipFiltroAtivo(_subcategoriaSelecionadaVitrine, () {
+                                setState(() => _subcategoriaSelecionadaVitrine = 'Todas');
+                              }),
+                            if (_dataCadastroInicio != null || _dataCadastroFim != null)
+                              _buildChipFiltroAtivo(_textoChipDataVitrine(), () {
+                                setState(() {
+                                  _periodoCadastroVitrine = 'Todos';
+                                  _dataCadastroInicio = null;
+                                  _dataCadastroFim = null;
+                                });
+                              }),
+                          ],
+                        ),
+                      ),
+
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(16, filtrosAtivos > 0 ? 10 : 8, 16, 12),
                       child: Container(
-                        padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: _borderAccent)),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: _borderAccent)),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -188,68 +703,84 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                         ),
                       ),
                     ),
+
                     Expanded(
-                      child: produtosFiltrados.isEmpty ? const Center(child: Text('Nenhum produto encontrado.', style: TextStyle(color: Colors.grey))) : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16), itemCount: produtosFiltrados.length,
-                        itemBuilder: (context, index) {
-                          final p = produtosFiltrados[index]; final semEstoque = p.estoque <= 0;
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 12), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: semEstoque ? Colors.red.shade200 : _borderAccent)),
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Container(width: 55, height: 55, decoration: BoxDecoration(color: semEstoque ? Colors.red.shade50 : _lightAccent, borderRadius: BorderRadius.circular(12)), child: Center(child: Text(p.emoji, style: const TextStyle(fontSize: 28)))),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                      child: produtosFiltrados.isEmpty
+                          ? const Center(child: Text('Nenhum produto encontrado.', style: TextStyle(color: Colors.grey)))
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              itemCount: produtosFiltrados.length,
+                              itemBuilder: (context, index) {
+                                final p = produtosFiltrados[index];
+                                final semEstoque = p.estoque <= 0;
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: semEstoque ? Colors.red.shade200 : _borderAccent)),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Row(
                                       children: [
-                                        Text(p.nome, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 2, bottom: 4),
-                                          child: Wrap(
-                                            spacing: 4, runSpacing: 4,
+                                        Container(width: 55, height: 55, decoration: BoxDecoration(color: semEstoque ? Colors.red.shade50 : _lightAccent, borderRadius: BorderRadius.circular(12)), child: Center(child: Text(p.emoji, style: const TextStyle(fontSize: 28)))),
+                                        const SizedBox(width: 16),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(4)), child: Text(p.categoria, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade700))),
-                                              Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: p.subcategoria == 'Própria' ? Colors.purple.shade50 : _lightAccent, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.subcategoria == 'Própria' ? Colors.purple.shade100 : _borderAccent)), child: Text(p.subcategoria, style: TextStyle(fontSize: 10, color: p.subcategoria == 'Própria' ? Colors.purple.shade700 : _primaryColor, fontWeight: FontWeight.w600))),
+                                              Text(p.nome, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                                                child: Wrap(
+                                                  spacing: 4,
+                                                  runSpacing: 4,
+                                                  children: [
+                                                    Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(4)), child: Text(p.categoria, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade700))),
+                                                    Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: p.subcategoria == 'Própria' ? Colors.purple.shade50 : _lightAccent, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.subcategoria == 'Própria' ? Colors.purple.shade100 : _borderAccent)), child: Text(p.subcategoria, style: TextStyle(fontSize: 10, color: p.subcategoria == 'Própria' ? Colors.purple.shade700 : _primaryColor, fontWeight: FontWeight.w600))),
+                                                  ],
+                                                ),
+                                              ),
+                                              Text(semEstoque ? '⚠️ SEM ESTOQUE' : '📦 Estoque: ${p.estoque} un', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: semEstoque ? Colors.red : Colors.blueGrey)),
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 2),
+                                                child: Text(
+                                                  'Cad: ${DateFormat('dd/MM/yyyy').format(p.dataCompra)}',
+                                                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                                ),
+                                              ),
+                                              _buildValidadeBadge(p),
                                             ],
                                           ),
                                         ),
-                                        Text(semEstoque ? '⚠️ SEM ESTOQUE' : '📦 Estoque: ${p.estoque} un', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: semEstoque ? Colors.red : Colors.blueGrey)),
-                                        _buildValidadeBadge(p), 
+                                        Column(
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(_moeda.format(p.precoVenda), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: _primaryColor)),
+                                            const SizedBox(height: 8),
+                                            Row(children: [InkWell(onTap: () => _abrirFormulario(produto: p), child: const Icon(Icons.edit_outlined, size: 20, color: Colors.grey)), const SizedBox(width: 12), InkWell(onTap: () => _confirmarExclusao(p), child: Icon(Icons.delete_outline, size: 20, color: Colors.red.shade300))]),
+                                            const SizedBox(height: 8),
+                                            FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: semEstoque ? Colors.grey.shade400 : _primaryColor, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0), minimumSize: const Size(0, 32)), onPressed: semEstoque ? null : () => _abrirModalVenda(p), icon: const Icon(Icons.point_of_sale, size: 16), label: const Text('VENDER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                                          ],
+                                        ),
                                       ],
                                     ),
                                   ),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(_moeda.format(p.precoVenda), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: _primaryColor)),
-                                      const SizedBox(height: 8),
-                                      Row(children: [InkWell(onTap: () => _abrirFormulario(produto: p), child: const Icon(Icons.edit_outlined, size: 20, color: Colors.grey)), const SizedBox(width: 12), InkWell(onTap: () => _confirmarExclusao(p), child: Icon(Icons.delete_outline, size: 20, color: Colors.red.shade300))]),
-                                      const SizedBox(height: 8),
-                                      FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: semEstoque ? Colors.grey.shade400 : _primaryColor, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0), minimumSize: const Size(0, 32)), onPressed: semEstoque ? null : () => _abrirModalVenda(p), icon: const Icon(Icons.point_of_sale, size: 16), label: const Text('VENDER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                                    ],
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
-                          );
-                        },
-                      ),
                     ),
                   ],
                 );
               },
             ),
-            
+
             // ==========================================
             // ABA 2: HISTÓRICO (Com Filtros e Status)
             // ==========================================
             vendasAsync.when(
-              loading: () => Center(child: CircularProgressIndicator(color: _primaryColor)), error: (e, _) => Center(child: Text('Erro: $e')),
+              loading: () => Center(child: CircularProgressIndicator(color: _primaryColor)),
+              error: (e, _) => Center(child: Text('Erro: $e')),
               data: (vendas) {
-                // Ponte para buscar a categoria do produto 
+                // Ponte para buscar a categoria do produto
                 final listaProdutos = produtosAsync.value ?? [];
                 String categoriaDaVenda(VendaProduto v) {
                   try {
@@ -261,8 +792,8 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
 
                 // Coleta categorias
                 final categoriasVendidas = {'Todas'};
-                for (var v in vendas) { 
-                  categoriasVendidas.add(categoriaDaVenda(v)); 
+                for (var v in vendas) {
+                  categoriasVendidas.add(categoriaDaVenda(v));
                 }
                 final listCatVendas = categoriasVendidas.toList()..sort();
                 if (!listCatVendas.contains(_categoriaSelecionadaVendas)) _categoriaSelecionadaVendas = 'Todas';
@@ -283,7 +814,7 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                 return Column(
                   children: [
                     controleMes,
-                    
+
                     // 🔘 BARRA DE FILTROS DO HISTÓRICO
                     Container(
                       color: Colors.white,
@@ -302,11 +833,11 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                                 onTap: () async {
                                   final hoje = DateTime.now();
                                   final dataInicial = _mesFiltro.year == hoje.year && _mesFiltro.month == hoje.month ? hoje : DateTime(_mesFiltro.year, _mesFiltro.month, 1);
-                                  
+
                                   final picked = await showDatePicker(
-                                    context: context, 
-                                    initialDate: _diaFiltroVendas ?? dataInicial, 
-                                    firstDate: DateTime(_mesFiltro.year, _mesFiltro.month, 1), 
+                                    context: context,
+                                    initialDate: _diaFiltroVendas ?? dataInicial,
+                                    firstDate: DateTime(_mesFiltro.year, _mesFiltro.month, 1),
                                     lastDate: DateTime(_mesFiltro.year, _mesFiltro.month + 1, 0),
                                     builder: (context, child) { return Theme(data: Theme.of(context).copyWith(colorScheme: ColorScheme.light(primary: _primaryColor)), child: child!); }
                                   );
@@ -369,13 +900,13 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                       ),
                     ),
                     Expanded(
-                      child: vendasFiltradas.isEmpty 
+                      child: vendasFiltradas.isEmpty
                       ? const Center(child: Text('Nenhuma venda registrada para este filtro.', style: TextStyle(color: Colors.grey)))
                       : ListView.builder(
                         padding: const EdgeInsets.all(16), itemCount: vendasFiltradas.length,
                         itemBuilder: (context, index) {
                           final v = vendasFiltradas[index];
-                          
+
                           bool estaAtrasado = false;
                           if (!v.isPago && v.dataPagamentoEsperada != null) {
                             final hoje = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
@@ -389,13 +920,13 @@ class _ProdutosScreenState extends ConsumerState<ProdutosScreen> {
                               leading: Text(v.emoji, style: const TextStyle(fontSize: 24)),
                               title: Text('${v.quantidade}x ${v.produtoNome}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                               subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start, 
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('👤 ${v.clienteNome}', style: const TextStyle(fontSize: 12)), 
+                                  Text('👤 ${v.clienteNome}', style: const TextStyle(fontSize: 12)),
                                   Text('📅 ${DateFormat('dd/MM/yyyy HH:mm').format(v.dataVenda)}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                                   if (!v.isPago)
                                     Container(
-                                      margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: estaAtrasado ? Colors.red.shade100 : Colors.orange.shade100, borderRadius: BorderRadius.circular(4)), 
+                                      margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: estaAtrasado ? Colors.red.shade100 : Colors.orange.shade100, borderRadius: BorderRadius.circular(4)),
                                       child: Text(estaAtrasado ? '⚠️ ATRASADO' : '⏳ Receber: ${DateFormat('dd/MM/yy').format(v.dataPagamentoEsperada!)}', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: estaAtrasado ? Colors.red.shade900 : Colors.orange.shade900))
                                     )
                                 ]
@@ -446,17 +977,17 @@ class _ModalVendaProdutoState extends ConsumerState<_ModalVendaProduto> {
   String _nomeClienteDigitado = '';
   int _quantidade = 1;
   DateTime _dataSelecionada = DateTime.now();
-  
+
   String _formaPagamento = 'Dinheiro';
   bool _estaPago = true;
-  DateTime _dataPagamentoEsperada = DateTime.now().add(const Duration(days: 7)); 
+  DateTime _dataPagamentoEsperada = DateTime.now().add(const Duration(days: 7));
 
   bool _salvando = false;
   final Color _primaryColor = const Color(0xFF3A4E40);
 
   void _confirmarVenda() async {
     setState(() => _salvando = true);
-    
+
     await ref.read(vendaControllerProvider.notifier).registrarVendaAvulsa(
       widget.produto, _quantidade, _nomeClienteDigitado.trim(), _dataSelecionada,
       _formaPagamento, _estaPago, _estaPago ? null : _dataPagamentoEsperada
@@ -479,7 +1010,7 @@ class _ModalVendaProdutoState extends ConsumerState<_ModalVendaProduto> {
         children: [
           Row(children: [Text(p.emoji, style: const TextStyle(fontSize: 32)), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Registrar Venda', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _primaryColor)), Text(p.nome, style: const TextStyle(fontSize: 14, color: Colors.grey))]))]),
           const Divider(height: 24),
-          
+
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -488,10 +1019,10 @@ class _ModalVendaProdutoState extends ConsumerState<_ModalVendaProduto> {
             ],
           ),
           const SizedBox(height: 16),
-          
+
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue textEditingValue) {
-              _nomeClienteDigitado = textEditingValue.text; 
+              _nomeClienteDigitado = textEditingValue.text;
               if (textEditingValue.text.isEmpty) return const Iterable<String>.empty();
               return nomesClientes.where((nome) => nome.toLowerCase().contains(textEditingValue.text.toLowerCase()));
             },
@@ -510,10 +1041,10 @@ class _ModalVendaProdutoState extends ConsumerState<_ModalVendaProduto> {
                 child: InkWell(
                   onTap: () async {
                     final picked = await showDatePicker(
-                      context: context, 
-                      initialDate: _dataSelecionada, 
-                      firstDate: DateTime(2020), 
-                      lastDate: DateTime.now(), 
+                      context: context,
+                      initialDate: _dataSelecionada,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime.now(),
                       builder: (context, child) { return Theme(data: Theme.of(context).copyWith(colorScheme: ColorScheme.light(primary: _primaryColor)), child: child!); }
                     );
                     if (picked != null) {
@@ -573,7 +1104,7 @@ class _ModalVendaProdutoState extends ConsumerState<_ModalVendaProduto> {
             ),
           ),
           const SizedBox(height: 24),
-          
+
           Container(
             padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFE8EFEA), borderRadius: BorderRadius.circular(8)),
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Total da Venda:', style: TextStyle(fontWeight: FontWeight.bold, color: _primaryColor)), Text(NumberFormat.simpleCurrency(locale: 'pt_BR').format(total), style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _primaryColor))]),
@@ -609,12 +1140,12 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
   final _custoController = TextEditingController();
   final _vendaController = TextEditingController();
   final _estoqueController = TextEditingController(text: '1');
-  
+
   String _emojiSelecionado = '🛍️';
-  String _categoriaSelecionada = 'Joias'; 
+  String _categoriaSelecionada = 'Joias';
   String _subcategoriaSelecionada = 'Revenda';
-  DateTime _dataCompra = DateTime.now(); 
-  
+  DateTime _dataCompra = DateTime.now();
+
   bool _temValidade = false;
   DateTime _dataValidade = DateTime.now().add(const Duration(days: 365));
 
@@ -639,7 +1170,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
       _dataCompra = p.dataCompra;
       _temValidade = p.temValidade;
       if (p.dataValidade != null) _dataValidade = p.dataValidade!;
-      
+
       if (_opcoesEmojis.contains(p.emoji)) { _emojiSelecionado = p.emoji; } else { _opcoesEmojis.add(p.emoji); _emojiSelecionado = p.emoji; }
     }
   }
@@ -659,9 +1190,9 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
       custo: custoParse,
       precoVenda: vendaParse,
       estoque: estoqueParse,
-      categoria: _categoriaSelecionada, 
+      categoria: _categoriaSelecionada,
       subcategoria: _subcategoriaSelecionada,
-      dataCompra: _dataCompra,  
+      dataCompra: _dataCompra,
       temValidade: _temValidade,
       dataValidade: _temValidade ? _dataValidade : null,
     );
@@ -679,7 +1210,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
         children: [
           Text(widget.produtoEdit != null ? '✏ Editar Produto' : '🛍 Novo Produto', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _primaryColor)),
           const SizedBox(height: 16),
-          
+
           Row(
             children: [
               Container(width: 70, padding: const EdgeInsets.symmetric(horizontal: 8), decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(4)), child: DropdownButtonHideUnderline(child: DropdownButton<String>(value: _emojiSelecionado, isExpanded: true, items: _opcoesEmojis.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 22)))).toList(), onChanged: (val) => setState(() => _emojiSelecionado = val!)))),
@@ -705,7 +1236,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
             onChanged: (val) => setState(() => _subcategoriaSelecionada = val!),
           ),
           const SizedBox(height: 16),
-          
+
           Row(
             children: [
               Expanded(child: TextField(controller: _custoController, decoration: const InputDecoration(labelText: 'Custo (Pago)', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true))),
@@ -714,7 +1245,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
             ],
           ),
           const SizedBox(height: 16),
-          
+
           Row(
             children: [
               Expanded(child: TextField(controller: _estoqueController, decoration: const InputDecoration(labelText: 'Estoque Atual', border: OutlineInputBorder()), keyboardType: TextInputType.number)),
@@ -763,7 +1294,7 @@ class _FormularioProdutoState extends ConsumerState<_FormularioProduto> {
             ),
           ),
           const SizedBox(height: 24),
-          
+
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
