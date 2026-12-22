@@ -17,6 +17,11 @@ import '../../estoque/controllers/estoque_controller.dart';
 import '../../estoque/models/insumo.dart';
 import '../../financeiro/controllers/financeiro_controller.dart';
 
+// Aliases de tipo para evitar genéricos aninhados e corrupção de sintaxe no navegador
+typedef JsonMap = Map<String, dynamic>;
+typedef ListaTexto = List<String>;
+typedef ListaInsumo = List<Insumo>;
+
 class AgendaScreen extends ConsumerWidget {
   const AgendaScreen({super.key});
 
@@ -146,7 +151,7 @@ class AgendaScreen extends ConsumerWidget {
   void _abrirModalCancelamento(BuildContext context, WidgetRef ref, Agendamento agendamento) {
     final motivoController = TextEditingController();
 
-    showDialog<void>(
+    showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Cancelar ou Reagendar?'),
@@ -214,7 +219,7 @@ class AgendaScreen extends ConsumerWidget {
   }
 
   void _confirmarReabertura(BuildContext context, WidgetRef ref, Agendamento agendamento) {
-    showDialog<void>(
+    showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -273,7 +278,7 @@ class AgendaScreen extends ConsumerWidget {
   }
 
   void _abrirModalComanda(BuildContext context, WidgetRef ref, Agendamento agendamento, String nomeCliente) {
-    showModalBottomSheet<void>(
+    showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
@@ -323,7 +328,7 @@ class AgendaScreen extends ConsumerWidget {
             else if (d is String) dataDoPagamentoReal = DateTime.parse(d);
           } catch (_) {}
 
-          final List> listaPagamentosDetalhados = [];
+          final List<JsonMap> listaPagamentosDetalhados = [];
 
           if (pagamentos.isNotEmpty) {
             try {
@@ -333,7 +338,7 @@ class AgendaScreen extends ConsumerWidget {
 
               final formataMoeda = (double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
 
-              Map<String, List<String>> pagamentosPorData = {};
+              final Map<String, ListaTexto> pagamentosPorData = {};
               for (var p in pagamentos) {
                 final d = p['data'] as DateTime;
                 final dStr = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
@@ -348,7 +353,7 @@ class AgendaScreen extends ConsumerWidget {
                 });
               }
 
-              List<String> blocosDeData = [];
+              final List<String> blocosDeData = [];
               pagamentosPorData.forEach((dataStr, detalhes) {
                 blocosDeData.add('$dataStr -> ${detalhes.join(' | ')}');
               });
@@ -585,7 +590,7 @@ class ModalFecharComanda extends ConsumerStatefulWidget {
 
   final Agendamento agendamento;
   final String nomeCliente;
-  final void Function(List> pagamentos, double valorFinal, bool houveAtraso, List<Insumo> insumosAcabaram, List<Insumo> produtosUtilizados) onConfirmar;
+  final void Function(List<JsonMap> pagamentos, double valorFinal, bool houveAtraso, List<Insumo> insumosAcabaram, List<Insumo> produtosUtilizados) onConfirmar;
   final VoidCallback onCancelarAtendimento;
 
   @override
@@ -597,7 +602,7 @@ class _ModalFecharComandaState extends ConsumerState<ModalFecharComanda> {
   bool _houveAtraso = false;
 
   late DateTime _dataPagamentoAtual;
-  final List> _pagamentos = [];
+  final List<JsonMap> _pagamentos = [];
   FormaPagamento _formaAtual = FormaPagamento.pix;
   final TextEditingController _valorParcialController = TextEditingController();
 
@@ -658,13 +663,13 @@ class _ModalFecharComandaState extends ConsumerState<ModalFecharComanda> {
             final textoBusca = buscaInsumoController.text.trim().toLowerCase();
             final listaExibicao = textoBusca.isEmpty ? estoqueGlobal : estoqueGlobal.where((e) => e.nome.toLowerCase().contains(textoBusca) || e.categoria.toLowerCase().contains(textoBusca)).toList();
 
-            final Map<String, List<Insumo>> agrupados = {};
+            final Map<String, ListaInsumo> agrupados = {};
             for (final item in listaExibicao) {
               agrupados.putIfAbsent(item.categoria, () => []).add(item);
             }
             final categoriasOrdenadas = agrupados.keys.toList()..sort();
 
-            void _toggleInsumo(Insumo item) {
+            void toggleInsumo(Insumo item) {
               setModalState(() {
                 if (_produtosUtilizados.contains(item)) {
                   _produtosUtilizados.remove(item);
@@ -721,7 +726,7 @@ class _ModalFecharComandaState extends ConsumerState<ModalFecharComanda> {
                                         title: Text(item.nome, style: TextStyle(fontWeight: FontWeight.w600, color: isSelected ? Colors.purple.shade900 : Colors.black87)),
                                         subtitle: Text('Restam: ${item.quantidade} un', style: const TextStyle(fontSize: 12)),
                                         trailing: Icon(isSelected ? Icons.check_box : Icons.check_box_outline_blank, color: isSelected ? Colors.purple : Colors.grey),
-                                        onTap: () => _toggleInsumo(item),
+                                        onTap: () => toggleInsumo(item),
                                       );
                                     }).toList(),
                                   ],
