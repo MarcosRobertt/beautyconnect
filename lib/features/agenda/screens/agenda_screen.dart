@@ -17,7 +17,6 @@ import '../../estoque/controllers/estoque_controller.dart';
 import '../../estoque/models/insumo.dart';
 import '../../financeiro/controllers/financeiro_controller.dart';
 
-// Aliases de tipo para evitar genéricos aninhados e corrupção de sintaxe no navegador
 typedef JsonMap = Map<String, dynamic>;
 typedef ListaTexto = List<String>;
 typedef ListaInsumo = List<Insumo>;
