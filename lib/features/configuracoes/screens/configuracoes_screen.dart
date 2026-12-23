@@ -279,7 +279,7 @@ class ConfiguracoesScreen extends ConsumerWidget {
                   leading: const Icon(Icons.info_outline, color: Colors.blueGrey),
                   title: const Text('Sobre o App', style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('Toque para verificar atualizações', style: TextStyle(fontSize: 11)),
-                  trailing: const Text('v1.1.3', style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
+                  trailing: const Text('v1.1.4', style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
                   onTap: () => _verificarAtualizacao(context),
                 ),
               ],
