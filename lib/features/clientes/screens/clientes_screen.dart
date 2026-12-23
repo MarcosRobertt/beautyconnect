@@ -9,6 +9,8 @@ import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/storage/whatsapp_service.dart';
+import '../../agenda/controllers/agendamento_controller.dart';
+import '../../agenda/models/agendamento.dart';
 import '../controllers/cliente_controller.dart';
 import '../models/cliente.dart';
 
@@ -27,6 +29,30 @@ class _ControleRetencaoItem {
   const _ControleRetencaoItem({this.ultimaChamada, this.pausada = false});
   final DateTime? ultimaChamada;
   final bool pausada;
+}
+
+class _MetricasClientesCalculadas {
+  const _MetricasClientesCalculadas({
+    required this.clientesComAgendamentoPendente,
+    required this.visitasSempre,
+    required this.gastosSempre,
+    required this.visitasAnoAtual,
+    required this.gastosAnoAtual,
+    required this.visitas6Meses,
+    required this.gastos6Meses,
+    required this.ultimaVisitaPorCliente,
+    required this.ultimosServicosPorCliente,
+  });
+
+  final Set<String> clientesComAgendamentoPendente;
+  final Map<String, int> visitasSempre;
+  final Map<String, double> gastosSempre;
+  final Map<String, int> visitasAnoAtual;
+  final Map<String, double> gastosAnoAtual;
+  final Map<String, int> visitas6Meses;
+  final Map<String, double> gastos6Meses;
+  final Map<String, DateTime> ultimaVisitaPorCliente;
+  final Map<String, String> ultimosServicosPorCliente;
 }
 
 class ClientesScreen extends ConsumerStatefulWidget {
@@ -52,17 +78,7 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
   String _ordenacaoRetencao = 'quentes_vip';
   String _subAbaRetencao = 'falta_chamar';
 
-  List<String> _clientesComAgendamentoPendente = [];
-  Map<String, int> _visitasSempre = {};
-  Map<String, double> _gastosSempre = {};
-  Map<String, int> _visitasAnoAtual = {};
-  Map<String, double> _gastosAnoAtual = {};
-  Map<String, int> _visitas6Meses = {};
-  Map<String, double> _gastos6Meses = {};
-  Map<String, DateTime> _ultimaVisitaPorCliente = {};
-  Map<String, String> _ultimosServicosPorCliente = {};
   Map<String, _ControleRetencaoItem> _controleRetencao = {};
-  bool _carregandoMetricas = true;
 
   @override
   void initState() {
@@ -71,7 +87,6 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     _tabController.addListener(() {
       if (mounted) setState(() {});
     });
-    _carregarMetricasAgendamentos();
     _carregarControleRetencao();
   }
 
@@ -80,6 +95,105 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     _tabController.dispose();
     _buscaController.dispose();
     super.dispose();
+  }
+
+  // 🎯 CALCULA TUDO EM MEMÓRIA (ZERO LEITURAS EXTRAS DE AGENDAMENTOS NO FIREBASE)
+  _MetricasClientesCalculadas _calcularMetricasEmMemoria(List<Agendamento> agendamentos, DateTime hoje) {
+    final hojeZerado = DateTime(hoje.year, hoje.month, hoje.day);
+    final Set<String> setPendentes = {};
+    final Map<String, int> vSempre = {};
+    final Map<String, double> gSempre = {};
+    final Map<String, int> vAnoAtual = {};
+    final Map<String, double> gAnoAtual = {};
+    final Map<String, int> v6Meses = {};
+    final Map<String, double> g6Meses = {};
+    final Map<String, DateTime> ultimasVisitas = {};
+    final Map<String, _ListaServicosHistorico> servicosConcluidos = {};
+
+    for (final a in agendamentos) {
+      if (a.clienteId == 'BLOQUEIO' || a.status == AgendamentoStatus.cancelado) continue;
+
+      final cId = a.clienteId;
+      final dataAg = a.data;
+      final val = a.valor;
+
+      if (a.status == AgendamentoStatus.confirmado ||
+          (a.status == AgendamentoStatus.agendado && !dataAg.isBefore(hojeZerado))) {
+        setPendentes.add(cId);
+      }
+
+      if (a.status == AgendamentoStatus.confirmado || a.status == AgendamentoStatus.concluido) {
+        vSempre[cId] = (vSempre[cId] ?? 0) + 1;
+        gSempre[cId] = (gSempre[cId] ?? 0.0) + val;
+
+        final atualMaisRecente = ultimasVisitas[cId];
+        if (atualMaisRecente == null || dataAg.isAfter(atualMaisRecente)) {
+          ultimasVisitas[cId] = dataAg;
+        }
+
+        if (a.status == AgendamentoStatus.concluido) {
+          final servicoNome = a.servico.trim();
+          if (servicoNome.isNotEmpty) {
+            servicosConcluidos.putIfAbsent(cId, () => []).add(
+              _ServicoHistoricoItem(data: dataAg, servico: servicoNome),
+            );
+          }
+        }
+
+        if (dataAg.year == hoje.year) {
+          vAnoAtual[cId] = (vAnoAtual[cId] ?? 0) + 1;
+          gAnoAtual[cId] = (gAnoAtual[cId] ?? 0.0) + val;
+        }
+
+        final diffMeses = (hoje.year - dataAg.year) * 12 + hoje.month - dataAg.month;
+        if (diffMeses <= 6 && diffMeses >= 0) {
+          v6Meses[cId] = (v6Meses[cId] ?? 0) + 1;
+          g6Meses[cId] = (g6Meses[cId] ?? 0.0) + val;
+        }
+      }
+    }
+
+    final Map<String, String> resumoUltimosServicos = {};
+    servicosConcluidos.forEach((cId, itens) {
+      itens.sort((a, b) => b.data.compareTo(a.data));
+      final recentes = itens.take(3).map((e) => e.servico).toList();
+      if (recentes.isEmpty) return;
+
+      final primeiro = recentes.first;
+      int repeticoes = 1;
+      for (int i = 1; i < recentes.length; i++) {
+        if (recentes[i].toLowerCase() == primeiro.toLowerCase()) {
+          repeticoes++;
+        } else {
+          break;
+        }
+      }
+
+      if (repeticoes > 1) {
+        resumoUltimosServicos[cId] = '$primeiro (${repeticoes}x)';
+      } else {
+        final List<String> distintos = [];
+        for (final nome in recentes) {
+          if (!distintos.any((d) => d.toLowerCase() == nome.toLowerCase())) {
+            distintos.add(nome);
+          }
+          if (distintos.length == 2) break;
+        }
+        resumoUltimosServicos[cId] = distintos.join(' • ');
+      }
+    });
+
+    return _MetricasClientesCalculadas(
+      clientesComAgendamentoPendente: setPendentes,
+      visitasSempre: vSempre,
+      gastosSempre: gSempre,
+      visitasAnoAtual: vAnoAtual,
+      gastosAnoAtual: gAnoAtual,
+      visitas6Meses: v6Meses,
+      gastos6Meses: g6Meses,
+      ultimaVisitaPorCliente: ultimasVisitas,
+      ultimosServicosPorCliente: resumoUltimosServicos,
+    );
   }
 
   Future<void> _carregarControleRetencao() async {
@@ -240,135 +354,6 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     return '✓ Chamada há ${diasChamada}d';
   }
 
-  Future<void> _carregarMetricasAgendamentos() async {
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('agendamentos')
-          .where('status', whereIn: ['pendente', 'confirmado', 'concluido'])
-          .get();
-
-      final Set<String> setPendentes = {};
-      final Map<String, int> vSempre = {};
-      final Map<String, double> gSempre = {};
-      final Map<String, int> vAnoAtual = {};
-      final Map<String, double> gAnoAtual = {};
-      final Map<String, int> v6Meses = {};
-      final Map<String, double> g6Meses = {};
-      final Map<String, DateTime> ultimasVisitas = {};
-      final Map<String, _ListaServicosHistorico> servicosConcluidos = {};
-      final hoje = DateTime.now();
-
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        if (!data.containsKey('clienteId')) continue;
-
-        final cId = data['clienteId'].toString();
-        final status = data['status']?.toString().toLowerCase() ?? '';
-
-        double valor = 0.0;
-        final rawValor = data['valor'];
-        if (rawValor is num) {
-          valor = rawValor.toDouble();
-        } else if (rawValor is String) {
-          valor = double.tryParse(rawValor.replaceAll(',', '.')) ?? 0.0;
-        }
-
-        DateTime? dataParsed;
-        final rawData = data['data'];
-        if (rawData is Timestamp) {
-          dataParsed = rawData.toDate();
-        } else if (rawData is String) {
-          dataParsed = DateTime.tryParse(rawData);
-        }
-        final dataAgendamento = dataParsed ?? DateTime(2000);
-
-        if (status == 'pendente' || status == 'confirmado') {
-          setPendentes.add(cId);
-        }
-
-        if (status == 'confirmado' || status == 'concluido') {
-          vSempre[cId] = (vSempre[cId] ?? 0) + 1;
-          gSempre[cId] = (gSempre[cId] ?? 0.0) + valor;
-
-          if (dataParsed != null) {
-            final atualMaisRecente = ultimasVisitas[cId];
-            if (atualMaisRecente == null || dataParsed.isAfter(atualMaisRecente)) {
-              ultimasVisitas[cId] = dataParsed;
-            }
-          }
-
-          if (status == 'concluido') {
-            final servicoNome = data['servico']?.toString().trim() ?? '';
-            if (servicoNome.isNotEmpty) {
-              servicosConcluidos.putIfAbsent(cId, () => []).add(
-                _ServicoHistoricoItem(data: dataAgendamento, servico: servicoNome),
-              );
-            }
-          }
-
-          if (dataAgendamento.year == hoje.year) {
-            vAnoAtual[cId] = (vAnoAtual[cId] ?? 0) + 1;
-            gAnoAtual[cId] = (gAnoAtual[cId] ?? 0.0) + valor;
-          }
-
-          final diffMeses = (hoje.year - dataAgendamento.year) * 12 + hoje.month - dataAgendamento.month;
-          if (diffMeses <= 6 && diffMeses >= 0) {
-            v6Meses[cId] = (v6Meses[cId] ?? 0) + 1;
-            g6Meses[cId] = (g6Meses[cId] ?? 0.0) + valor;
-          }
-        }
-      }
-
-      final Map<String, String> resumoUltimosServicos = {};
-      servicosConcluidos.forEach((cId, itens) {
-        itens.sort((a, b) => b.data.compareTo(a.data));
-        final recentes = itens.take(3).map((e) => e.servico).toList();
-        if (recentes.isEmpty) return;
-
-        final primeiro = recentes.first;
-        int repeticoes = 1;
-        for (int i = 1; i < recentes.length; i++) {
-          if (recentes[i].toLowerCase() == primeiro.toLowerCase()) {
-            repeticoes++;
-          } else {
-            break;
-          }
-        }
-
-        if (repeticoes > 1) {
-          resumoUltimosServicos[cId] = '$primeiro (${repeticoes}x)';
-        } else {
-          final List<String> distintos = [];
-          for (final nome in recentes) {
-            if (!distintos.any((d) => d.toLowerCase() == nome.toLowerCase())) {
-              distintos.add(nome);
-            }
-            if (distintos.length == 2) break;
-          }
-          resumoUltimosServicos[cId] = distintos.join(' • ');
-        }
-      });
-
-      if (mounted) {
-        setState(() {
-          _clientesComAgendamentoPendente = setPendentes.toList();
-          _visitasSempre = vSempre;
-          _gastosSempre = gSempre;
-          _visitasAnoAtual = vAnoAtual;
-          _gastosAnoAtual = gAnoAtual;
-          _visitas6Meses = v6Meses;
-          _gastos6Meses = g6Meses;
-          _ultimaVisitaPorCliente = ultimasVisitas;
-          _ultimosServicosPorCliente = resumoUltimosServicos;
-          _carregandoMetricas = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('Erro no motor de métricas dinâmicas: $e');
-      if (mounted) setState(() => _carregandoMetricas = false);
-    }
-  }
-
   String _formatarTelefone(String raw) {
     final digitos = raw.replaceAll(RegExp(r'[^0-9]'), '');
     if (digitos.length == 11) {
@@ -389,16 +374,23 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     return '${partes.first[0]}${partes.last[0]}'.toUpperCase();
   }
 
-  DateTime? _obterUltimaVisita(Cliente c) {
-    final calc = _ultimaVisitaPorCliente[c.id];
+  // Exibe primeiro nome + sobrenome de forma limpa no Pódio (ex: "Sofia Vitória")
+  String _nomeParaPodio(String nome) {
+    final partes = nome.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (partes.length <= 2) return nome.trim();
+    return '${partes[0]} ${partes[1]}';
+  }
+
+  DateTime? _obterUltimaVisita(Cliente c, _MetricasClientesCalculadas metricas) {
+    final calc = metricas.ultimaVisitaPorCliente[c.id];
     if (calc != null && c.ultimaVisita != null) {
       return calc.isAfter(c.ultimaVisita!) ? calc : c.ultimaVisita;
     }
     return calc ?? c.ultimaVisita;
   }
 
-  int _obterVisitasTotais(Cliente c) {
-    final vCalc = _visitasSempre[c.id] ?? 0;
+  int _obterVisitasTotais(Cliente c, _MetricasClientesCalculadas metricas) {
+    final vCalc = metricas.visitasSempre[c.id] ?? 0;
     return vCalc > c.totalVisitas ? vCalc : c.totalVisitas;
   }
 
@@ -408,16 +400,16 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     return (visitas > 0 && gasto > 0) ? (gasto / visitas) : 0.0;
   }
 
-  int _diasDesdeUltimaRef(Cliente c, DateTime hojeZerado) {
-    final dataRef = _obterUltimaVisita(c) ?? c.createdAt;
+  int _diasDesdeUltimaRef(Cliente c, DateTime hojeZerado, _MetricasClientesCalculadas metricas) {
+    final dataRef = _obterUltimaVisita(c, metricas) ?? c.createdAt;
     final refZerada = DateTime(dataRef.year, dataRef.month, dataRef.day);
     return hojeZerado.difference(refZerada).inDays;
   }
 
-  String _statusCliente(Cliente c, DateTime hojeZerado, Set<String> idsVip) {
-    final dias = _diasDesdeUltimaRef(c, hojeZerado);
-    final visitas = _obterVisitasTotais(c);
-    final pendente = _clientesComAgendamentoPendente.contains(c.id);
+  String _statusCliente(Cliente c, DateTime hojeZerado, Set<String> idsVip, _MetricasClientesCalculadas metricas) {
+    final dias = _diasDesdeUltimaRef(c, hojeZerado, metricas);
+    final visitas = _obterVisitasTotais(c, metricas);
+    final pendente = metricas.clientesComAgendamentoPendente.contains(c.id);
 
     if (idsVip.contains(c.id)) return 'VIP';
     if (dias > 31 && !pendente) return 'Inativa';
@@ -802,7 +794,7 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: _lightAccent, borderRadius: BorderRadius.circular(24), border: Border.all(color: _borderAccent.withOpacity(0.7))),
-      child: Row(children: [tabItem(0, 'Todos'), tabItem(1, '🎯 Retenção'), tabItem(2, 'Top Clientes')]),
+      child: Row(children: [tabItem(0, 'Todos'), tabItem(1, '🎯 Retenção'), tabItem(2, '🏆 Top Clientes')]),
     );
   }
 
@@ -834,6 +826,9 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
   @override
   Widget build(BuildContext context) {
     final clientesAsync = ref.watch(clienteControllerProvider);
+    final agendamentosAsync = ref.watch(todosAgendamentosProvider);
+    final todosAgendamentos = agendamentosAsync.value ?? [];
+    final carregandoMetricas = agendamentosAsync.isLoading && todosAgendamentos.isEmpty;
     final moeda = NumberFormat.simpleCurrency(locale: 'pt_BR');
 
     return Scaffold(
@@ -865,22 +860,23 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
         data: (todosClientes) {
           final hoje = DateTime.now();
           final hojeZerado = DateTime(hoje.year, hoje.month, hoje.day);
+          final metricas = _calcularMetricasEmMemoria(todosAgendamentos, hoje);
 
           final Map<String, int> mapaVisitasSempreFinal = {};
           final Map<String, double> mapaGastosSempreFinal = {};
           for (final c in todosClientes) {
-            final vCalc = _visitasSempre[c.id] ?? 0;
-            final gCalc = _gastosSempre[c.id] ?? 0.0;
+            final vCalc = metricas.visitasSempre[c.id] ?? 0;
+            final gCalc = metricas.gastosSempre[c.id] ?? 0.0;
             mapaVisitasSempreFinal[c.id] = vCalc > c.totalVisitas ? vCalc : c.totalVisitas;
             mapaGastosSempreFinal[c.id] = gCalc > c.totalGasto ? gCalc : c.totalGasto;
           }
 
           final mapaVisitasAtivo = _filtroTempoTop == 'ano_atual'
-              ? _visitasAnoAtual
-              : (_filtroTempoTop == '6_meses' ? _visitas6Meses : mapaVisitasSempreFinal);
+              ? metricas.visitasAnoAtual
+              : (_filtroTempoTop == '6_meses' ? metricas.visitas6Meses : mapaVisitasSempreFinal);
           final mapaGastosAtivo = _filtroTempoTop == 'ano_atual'
-              ? _gastosAnoAtual
-              : (_filtroTempoTop == '6_meses' ? _gastos6Meses : mapaGastosSempreFinal);
+              ? metricas.gastosAnoAtual
+              : (_filtroTempoTop == '6_meses' ? metricas.gastos6Meses : mapaGastosSempreFinal);
 
           final rankingVip = List<Cliente>.from(todosClientes.where((c) => (mapaVisitasSempreFinal[c.id] ?? 0) >= 3));
           rankingVip.sort((a, b) => (mapaGastosSempreFinal[b.id] ?? 0.0).compareTo(mapaGastosSempreFinal[a.id] ?? 0.0));
@@ -895,8 +891,8 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
 
           final List<Cliente> clientesEmRisco = [];
           for (final c in todosClientes) {
-            final dias = _diasDesdeUltimaRef(c, hojeZerado);
-            if (dias >= 20 && !_clientesComAgendamentoPendente.contains(c.id)) {
+            final dias = _diasDesdeUltimaRef(c, hojeZerado, metricas);
+            if (dias >= 20 && !metricas.clientesComAgendamentoPendente.contains(c.id)) {
               clientesEmRisco.add(c);
             }
           }
@@ -913,8 +909,8 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
                 child: TabBarView(
                   controller: _tabController,
                   children: [
-                    _construirAbaTodos(todosClientes, moeda, hojeZerado, idsVip, totalFaltaChamar, totalAniversariantesMes),
-                    _construirAbaRetencao(clientesEmRisco, moeda, hojeZerado, idsVip, mapaVisitasSempreFinal, mapaGastosSempreFinal),
+                    _construirAbaTodos(todosClientes, moeda, hojeZerado, idsVip, totalFaltaChamar, totalAniversariantesMes, metricas, carregandoMetricas),
+                    _construirAbaRetencao(clientesEmRisco, moeda, hojeZerado, idsVip, mapaVisitasSempreFinal, mapaGastosSempreFinal, metricas, carregandoMetricas),
                     _construirAbaTopClientes(topClientes, moeda, mapaVisitasAtivo, mapaGastosAtivo),
                   ],
                 ),
@@ -926,18 +922,27 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     );
   }
 
-  Widget _construirAbaTodos(List<Cliente> listaBase, NumberFormat moeda, DateTime hojeZerado, Set<String> idsVip, int totalFaltaChamar, int totalAniversariantesMes) {
+  Widget _construirAbaTodos(
+    List<Cliente> listaBase,
+    NumberFormat moeda,
+    DateTime hojeZerado,
+    Set<String> idsVip,
+    int totalFaltaChamar,
+    int totalAniversariantesMes,
+    _MetricasClientesCalculadas metricas,
+    bool carregandoMetricas,
+  ) {
     final hoje = DateTime.now();
     final filtradosPorPerfil = listaBase.where((c) {
       if (_filtroTodos == 'recentes') return hoje.difference(c.createdAt).inDays <= 7;
       if (_filtroTodos == 'aniversarios') return c.aniversario != null && c.aniversario!.month == hoje.month;
       if (_filtroTodos == 'vip') return idsVip.contains(c.id);
       if (_filtroTodos == 'ativas') {
-        final st = _statusCliente(c, hojeZerado, idsVip);
+        final st = _statusCliente(c, hojeZerado, idsVip, metricas);
         return st == 'Ativa' || st == 'VIP' || st == 'Nova';
       }
       if (_filtroTodos == 'retorno') {
-        final st = _statusCliente(c, hojeZerado, idsVip);
+        final st = _statusCliente(c, hojeZerado, idsVip, metricas);
         return st == 'Retorno' || st == 'Inativa';
       }
       return true;
@@ -955,9 +960,9 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
           }).toList();
 
     if (_ordenacaoTodos == 'ultima_visita') {
-      listaFinal.sort((a, b) => (_obterUltimaVisita(b) ?? DateTime(1990)).compareTo(_obterUltimaVisita(a) ?? DateTime(1990)));
+      listaFinal.sort((a, b) => (_obterUltimaVisita(b, metricas) ?? DateTime(1990)).compareTo(_obterUltimaVisita(a, metricas) ?? DateTime(1990)));
     } else if (_ordenacaoTodos == 'mais_visitas') {
-      listaFinal.sort((a, b) => _obterVisitasTotais(b).compareTo(_obterVisitasTotais(a)));
+      listaFinal.sort((a, b) => _obterVisitasTotais(b, metricas).compareTo(_obterVisitasTotais(a, metricas)));
     } else {
       listaFinal.sort((a, b) => a.nome.toLowerCase().compareTo(b.nome.toLowerCase()));
     }
@@ -1047,10 +1052,10 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final cliente = listaFinal[index];
-                    final status = _statusCliente(cliente, hojeZerado, idsVip);
-                    final visitas = _obterVisitasTotais(cliente);
-                    final ultimaVisita = _obterUltimaVisita(cliente);
-                    final dataFmt = ultimaVisita != null ? DateFormat('dd/MM/yyyy').format(ultimaVisita) : (_carregandoMetricas ? 'Carregando...' : 'Sem visitas');
+                    final status = _statusCliente(cliente, hojeZerado, idsVip, metricas);
+                    final visitas = _obterVisitasTotais(cliente, metricas);
+                    final ultimaVisita = _obterUltimaVisita(cliente, metricas);
+                    final dataFmt = ultimaVisita != null ? DateFormat('dd/MM/yyyy').format(ultimaVisita) : (carregandoMetricas ? 'Carregando...' : 'Sem visitas');
                     final ehAniversarianteMes = cliente.aniversario != null && cliente.aniversario!.month == hoje.month;
 
                     Color badgeBg = Colors.green.shade50;
@@ -1076,57 +1081,108 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
                         borderRadius: BorderRadius.circular(14),
                         onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'),
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
-                          child: Row(
+                          padding: const EdgeInsets.fromLTRB(12, 11, 10, 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Stack(
-                                clipBehavior: Clip.none,
+                              // Linha 1: Avatar + Nome completo (com sobrenome!) + Menu ⋮ compacto
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  CircleAvatar(radius: 20, backgroundColor: _lightAccent, child: Text(_obterIniciais(cliente.nome), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: _primaryColor))),
-                                  Positioned(right: -1, bottom: -1, child: Container(width: 14, height: 14, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: status == 'VIP' ? const Icon(Icons.star, size: 9, color: Colors.white) : null)),
-                                ],
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      CircleAvatar(radius: 19, backgroundColor: _lightAccent, child: Text(_obterIniciais(cliente.nome), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: _primaryColor))),
+                                      Positioned(right: -1, bottom: -1, child: Container(width: 13, height: 13, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: status == 'VIP' ? const Icon(Icons.star, size: 8, color: Colors.white) : null)),
+                                    ],
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Flexible(child: Text(cliente.nome, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF1F2A22)), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                                        const SizedBox(width: 6),
-                                        Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)), child: Text(badgeLabel, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: badgeTxt))),
-                                        if (ehAniversarianteMes) ...[const SizedBox(width: 4), const Text('🎂', style: TextStyle(fontSize: 11))],
+                                        Text(
+                                          cliente.nome,
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1F2A22), height: 1.2),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              _formatarTelefone(cliente.telefone),
+                                              style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)),
+                                              child: Text(badgeLabel, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: badgeTxt)),
+                                            ),
+                                            if (ehAniversarianteMes) const Text('🎂', style: TextStyle(fontSize: 12)),
+                                          ],
+                                        ),
                                       ],
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text('${_formatarTelefone(cliente.telefone)} • $visitas ${visitas == 1 ? 'visita' : 'visitas'}', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                    const SizedBox(height: 2),
-                                    Text('Última: $dataFmt', style: TextStyle(fontSize: 11, color: Colors.grey.shade600), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ],
-                                ),
+                                  ),
+                                  SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: PopupMenuButton<String>(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 150),
+                                      icon: Icon(Icons.more_vert, size: 19, color: Colors.grey.shade600),
+                                      onSelected: (acao) {
+                                        if (acao == 'editar') context.push('${AppRoutes.clienteEditar}/${cliente.id}');
+                                        if (acao == 'historico') context.push('${AppRoutes.clienteHistorico}/${cliente.id}');
+                                        if (acao == 'whatsapp') _abrirWhatsAppDireto(cliente);
+                                      },
+                                      itemBuilder: (ctx) => const [
+                                        PopupMenuItem(value: 'editar', child: Row(children: [Icon(Icons.edit_outlined, size: 18, color: _primaryColor), SizedBox(width: 8), Text('Editar cadastro')])),
+                                        PopupMenuItem(value: 'historico', child: Row(children: [Icon(Icons.history, size: 18, color: _primaryColor), SizedBox(width: 8), Text('Ver histórico')])),
+                                        PopupMenuItem(value: 'whatsapp', child: Row(children: [Icon(Icons.wechat, size: 18, color: Colors.green), SizedBox(width: 8), Text('Chamar no WhatsApp')])),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(height: 8),
+                              // Linha 2: Visitas + Última visita sem corte | WhatsApp + Histórico
                               Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  InkWell(borderRadius: BorderRadius.circular(18), onTap: () => _abrirWhatsAppDireto(cliente), child: Container(width: 34, height: 34, decoration: BoxDecoration(color: Colors.green.shade600, shape: BoxShape.circle), child: const Icon(Icons.wechat, color: Colors.white, size: 19))),
+                                  Expanded(
+                                    child: Text(
+                                      visitas > 0
+                                          ? '$visitas ${visitas == 1 ? 'visita' : 'visitas'} • Última: $dataFmt'
+                                          : 'Última: $dataFmt',
+                                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600, fontWeight: FontWeight.w500),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(16),
+                                    onTap: () => _abrirWhatsAppDireto(cliente),
+                                    child: Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(color: Colors.green.shade600, shape: BoxShape.circle),
+                                      child: const Icon(Icons.wechat, color: Colors.white, size: 17),
+                                    ),
+                                  ),
                                   const SizedBox(width: 6),
-                                  InkWell(borderRadius: BorderRadius.circular(10), onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'), child: Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7), decoration: BoxDecoration(color: _lightAccent, borderRadius: BorderRadius.circular(10), border: Border.all(color: _borderAccent)), child: const Text('Histórico', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _primaryColor)))),
-                                  PopupMenuButton<String>(
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 130),
-                                    icon: Icon(Icons.more_vert, size: 19, color: Colors.grey.shade600),
-                                    onSelected: (acao) {
-                                      if (acao == 'editar') context.push('${AppRoutes.clienteEditar}/${cliente.id}');
-                                      if (acao == 'historico') context.push('${AppRoutes.clienteHistorico}/${cliente.id}');
-                                      if (acao == 'whatsapp') _abrirWhatsAppDireto(cliente);
-                                    },
-                                    itemBuilder: (ctx) => const [
-                                      PopupMenuItem(value: 'editar', child: Row(children: [Icon(Icons.edit_outlined, size: 18, color: _primaryColor), SizedBox(width: 8), Text('Editar cadastro')])),
-                                      PopupMenuItem(value: 'historico', child: Row(children: [Icon(Icons.history, size: 18, color: _primaryColor), SizedBox(width: 8), Text('Ver histórico')])),
-                                      PopupMenuItem(value: 'whatsapp', child: Row(children: [Icon(Icons.wechat, size: 18, color: Colors.green), SizedBox(width: 8), Text('Chamar no WhatsApp')])),
-                                    ],
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      decoration: BoxDecoration(color: _lightAccent, borderRadius: BorderRadius.circular(10), border: Border.all(color: _borderAccent)),
+                                      child: const Text('Histórico', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _primaryColor)),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1142,103 +1198,395 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     );
   }
 
+  // 🏆 OPÇÃO 1: PÓDIO VISUAL + CONCENTRAÇÃO VIP (100% LEVE EM MEMÓRIA)
+  Widget _buildColunaPodio({
+    required Cliente cliente,
+    required int posicao,
+    required double alturaPedestal,
+    required String valorPrincipal,
+    required String subtitulo,
+    required Color corDestaque,
+    required String medalha,
+  }) {
+    final ehPrimeiro = posicao == 1;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Text(medalha, style: TextStyle(fontSize: ehPrimeiro ? 26 : 22)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: corDestaque, width: ehPrimeiro ? 2.5 : 2),
+                ),
+                child: CircleAvatar(
+                  radius: ehPrimeiro ? 20 : 17,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    _obterIniciais(cliente.nome),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: ehPrimeiro ? 13 : 11.5,
+                      color: _primaryColor,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _nomeParaPodio(cliente.nome),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: ehPrimeiro ? 12.5 : 11.5,
+                  color: const Color(0xFF1F2A22),
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  valorPrincipal,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: ehPrimeiro ? 13.5 : 12,
+                    color: _primaryColor,
+                  ),
+                ),
+              ),
+              Text(
+                subtitulo,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                height: alturaPedestal,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      ehPrimeiro ? _primaryColor.withOpacity(0.22) : _primaryColor.withOpacity(0.12),
+                      ehPrimeiro ? _primaryColor.withOpacity(0.10) : _primaryColor.withOpacity(0.05),
+                    ],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                  border: Border.all(color: _borderAccent.withOpacity(0.8)),
+                ),
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.85),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: corDestaque.withOpacity(0.7)),
+                    ),
+                    child: Text(
+                      '${posicao}º',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: corDestaque),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _construirAbaTopClientes(List<Cliente> listaTop, NumberFormat moeda, Map<String, int> mapaVisitas, Map<String, double> mapaGastos) {
-    Widget chipTempo(String id, String label) {
-      final sel = _filtroTempoTop == id;
-      return ChoiceChip(
-        label: Text(label, style: TextStyle(fontSize: 12, color: sel ? Colors.white : Colors.black87, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
-        selected: sel,
-        showCheckmark: false,
-        selectedColor: _primaryColor,
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: sel ? _primaryColor : _borderAccent)),
-        onSelected: (_) => setState(() => _filtroTempoTop = id),
+    final bool isGasto = _filtroTop == 'faturamento';
+    final bool mostrarPodio = listaTop.length >= 3;
+    final List<Cliente> listaRestante = mostrarPodio ? listaTop.sublist(3) : listaTop;
+
+    // Insight automático de concentração VIP (Top 5)
+    double totalPeriodo = 0.0;
+    double totalTop5 = 0.0;
+    for (int i = 0; i < listaTop.length; i++) {
+      final v = mapaGastos[listaTop[i].id] ?? 0.0;
+      totalPeriodo += v;
+      if (i < 5) totalTop5 += v;
+    }
+    final int pctTop5 = totalPeriodo > 0 ? ((totalTop5 / totalPeriodo) * 100).round() : 0;
+
+    Widget toggleMetric(String id, String label) {
+      final sel = _filtroTop == id;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => setState(() => _filtroTop = id),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+            decoration: BoxDecoration(
+              color: sel ? _primaryColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: sel ? FontWeight.bold : FontWeight.w600,
+                color: sel ? Colors.white : _primaryColor,
+              ),
+            ),
+          ),
+        ),
       );
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: _borderAccent)),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'faturamento', label: Text('🏆 Maior Gasto', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-                ButtonSegment(value: 'frequencia', label: Text('🔄 Mais Visitas', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-              ],
-              selected: {_filtroTop},
-              style: SegmentedButton.styleFrom(selectedBackgroundColor: _lightAccent, foregroundColor: _primaryColor, selectedForegroundColor: _primaryColor, side: BorderSide.none),
-              onSelectionChanged: (set) => setState(() => _filtroTop = set.first),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [chipTempo('sempre', 'Todo Histórico'), const SizedBox(width: 8), chipTempo('6_meses', 'Últimos 6 Meses'), const SizedBox(width: 8), chipTempo('ano_atual', 'Ano Atual')]),
+          // Barra única compacta: Toggle Maior Gasto/Mais Visitas + Seletor de Período
+          Row(
+            children: [
+              Expanded(
+                flex: 6,
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: _lightAccent,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: _borderAccent),
+                  ),
+                  child: Row(
+                    children: [
+                      toggleMetric('faturamento', 'Maior Gasto'),
+                      toggleMetric('frequencia', 'Mais Visitas'),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: _borderAccent),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isDense: true,
+                    value: _filtroTempoTop,
+                    icon: const Icon(Icons.keyboard_arrow_down, size: 17, color: _primaryColor),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _primaryColor),
+                    items: const [
+                      DropdownMenuItem(value: 'sempre', child: Text('Todo Histórico')),
+                      DropdownMenuItem(value: '6_meses', child: Text('Últimos 6 Meses')),
+                      DropdownMenuItem(value: 'ano_atual', child: Text('Ano Atual')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _filtroTempoTop = val);
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
+
           Expanded(
             child: listaTop.isEmpty
                 ? Center(child: Text('Nenhum agendamento confirmado no período.', style: TextStyle(color: Colors.grey.shade600)))
-                : ListView.builder(
-                    itemCount: listaTop.length,
-                    itemBuilder: (context, index) {
-                      final cliente = listaTop[index];
-                      final rank = index + 1;
-                      final gasto = mapaGastos[cliente.id] ?? 0.0;
-                      final visitas = mapaVisitas[cliente.id] ?? 0;
-                      final Widget rankBadge = rank == 1
-                          ? const Text('🥇', style: TextStyle(fontSize: 30))
-                          : rank == 2
-                              ? const Text('🥈', style: TextStyle(fontSize: 30))
-                              : rank == 3
-                                  ? const Text('🥉', style: TextStyle(fontSize: 30))
-                                  : CircleAvatar(radius: 16, backgroundColor: _lightAccent, child: Text('$rankº', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _primaryColor)));
-                      final bool isGasto = _filtroTop == 'faturamento';
-
-                      return Card(
-                        elevation: rank <= 3 ? 1 : 0,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        color: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: rank <= 3 ? _primaryColor.withOpacity(0.55) : _borderAccent)),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'),
-                          child: Container(
-                            decoration: rank <= 3 ? BoxDecoration(borderRadius: BorderRadius.circular(14), gradient: LinearGradient(colors: [Colors.amber.shade50.withOpacity(0.55), Colors.white], begin: Alignment.topLeft, end: Alignment.bottomRight)) : null,
-                            padding: const EdgeInsets.all(14.0),
-                            child: Row(
-                              children: [
-                                rankBadge,
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(cliente.nome, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: rank <= 3 ? _primaryColor : Colors.black87), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                      const SizedBox(height: 4),
-                                      Text(_formatarTelefone(cliente.telefone), style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    children: [
+                      // 🏆 PÓDIO VISUAL (TOP 3)
+                      if (mostrarPodio) ...[
+                        Container(
+                          decoration: BoxDecoration(
+                            color: _lightAccent.withOpacity(0.7),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: _borderAccent),
+                          ),
+                          child: Column(
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(14, 12, 14, 8),
+                                child: Row(
                                   children: [
-                                    Text(isGasto ? moeda.format(gasto) : '$visitas visitas', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isGasto ? Colors.green.shade700 : _primaryColor)),
-                                    const SizedBox(height: 4),
-                                    Text(isGasto ? '🔄 $visitas visitas' : '💰 ${moeda.format(gasto)}', style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                                    Text('🏆', style: TextStyle(fontSize: 14)),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'TOP 3 CLIENTES DO PERÍODO',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: _primaryColor,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
                                   ],
                                 ),
-                              ],
-                            ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    // 2º Lugar (Esquerda)
+                                    _buildColunaPodio(
+                                      cliente: listaTop[1],
+                                      posicao: 2,
+                                      alturaPedestal: 42,
+                                      valorPrincipal: isGasto
+                                          ? moeda.format(mapaGastos[listaTop[1].id] ?? 0.0)
+                                          : '${mapaVisitas[listaTop[1].id] ?? 0} visitas',
+                                      subtitulo: isGasto
+                                          ? '${mapaVisitas[listaTop[1].id] ?? 0} visitas'
+                                          : moeda.format(mapaGastos[listaTop[1].id] ?? 0.0),
+                                      corDestaque: Colors.blueGrey.shade500,
+                                      medalha: '🥈',
+                                    ),
+                                    // 1º Lugar (Centro - Destaque)
+                                    _buildColunaPodio(
+                                      cliente: listaTop[0],
+                                      posicao: 1,
+                                      alturaPedestal: 60,
+                                      valorPrincipal: isGasto
+                                          ? moeda.format(mapaGastos[listaTop[0].id] ?? 0.0)
+                                          : '${mapaVisitas[listaTop[0].id] ?? 0} visitas',
+                                      subtitulo: isGasto
+                                          ? '${mapaVisitas[listaTop[0].id] ?? 0} visitas'
+                                          : moeda.format(mapaGastos[listaTop[0].id] ?? 0.0),
+                                      corDestaque: Colors.amber.shade700,
+                                      medalha: '🥇',
+                                    ),
+                                    // 3º Lugar (Direita)
+                                    _buildColunaPodio(
+                                      cliente: listaTop[2],
+                                      posicao: 3,
+                                      alturaPedestal: 30,
+                                      valorPrincipal: isGasto
+                                          ? moeda.format(mapaGastos[listaTop[2].id] ?? 0.0)
+                                          : '${mapaVisitas[listaTop[2].id] ?? 0} visitas',
+                                      subtitulo: isGasto
+                                          ? '${mapaVisitas[listaTop[2].id] ?? 0} visitas'
+                                          : moeda.format(mapaGastos[listaTop[2].id] ?? 0.0),
+                                      corDestaque: Colors.brown.shade400,
+                                      medalha: '🥉',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (pctTop5 > 0)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.65),
+                                    borderRadius: const BorderRadius.vertical(bottom: Radius.circular(15)),
+                                    border: const Border(top: BorderSide(color: _borderAccent, width: 0.8)),
+                                  ),
+                                  child: Text(
+                                    '📊 Top ${listaTop.length < 5 ? listaTop.length : 5} representam $pctTop5% do faturamento no período',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: _primaryColor),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                      );
-                    },
+                        const SizedBox(height: 12),
+                      ],
+
+                      // 📋 LISTA A PARTIR DO 4º LUGAR (OU TODOS SE MENOS DE 3)
+                      ...listaRestante.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final cliente = entry.value;
+                        final rank = mostrarPodio ? idx + 4 : idx + 1;
+                        final gasto = mapaGastos[cliente.id] ?? 0.0;
+                        final visitas = mapaVisitas[cliente.id] ?? 0;
+                        final ticket = visitas > 0 ? (gasto / visitas) : 0.0;
+
+                        return Card(
+                          elevation: 0,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          color: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: _borderAccent)),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => context.push('${AppRoutes.clienteHistorico}/${cliente.id}'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 17,
+                                    backgroundColor: _lightAccent,
+                                    child: Text('$rankº', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _primaryColor)),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cliente.nome,
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF1F2A22)),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          ticket > 0
+                                              ? '${_formatarTelefone(cliente.telefone)} • Ticket R\$ ${ticket.toStringAsFixed(0)}'
+                                              : _formatarTelefone(cliente.telefone),
+                                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        isGasto ? moeda.format(gasto) : '$visitas visitas',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                          color: isGasto ? Colors.green.shade700 : _primaryColor,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        isGasto ? '$visitas ${visitas == 1 ? 'visita' : 'visitas'}' : moeda.format(gasto),
+                                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
                   ),
           ),
         ],
@@ -1246,9 +1594,18 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     );
   }
 
-  Widget _construirAbaRetencao(List<Cliente> listaBase, NumberFormat moeda, DateTime hojeZerado, Set<String> idsVip, Map<String, int> mapaVisitasSempre, Map<String, double> mapaGastosSempre) {
+  Widget _construirAbaRetencao(
+    List<Cliente> listaBase,
+    NumberFormat moeda,
+    DateTime hojeZerado,
+    Set<String> idsVip,
+    Map<String, int> mapaVisitasSempre,
+    Map<String, double> mapaGastosSempre,
+    _MetricasClientesCalculadas metricas,
+    bool carregandoMetricas,
+  ) {
     final filtradosPorTempo = listaBase.where((c) {
-      final dias = _diasDesdeUltimaRef(c, hojeZerado);
+      final dias = _diasDesdeUltimaRef(c, hojeZerado, metricas);
       if (_filtroRetencao == 'quentes') return dias >= 20 && dias <= 35;
       if (_filtroRetencao == '20') return dias >= 20 && dias <= 29;
       if (_filtroRetencao == '30') return dias == 30 || dias == 31;
@@ -1282,7 +1639,7 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
 
     final quentesPendentes = listaBase.where((c) {
       if (_estaPausada(c.id) || _foiChamadaRecentemente(c.id, hojeZerado)) return false;
-      final dias = _diasDesdeUltimaRef(c, hojeZerado);
+      final dias = _diasDesdeUltimaRef(c, hojeZerado, metricas);
       return dias >= 20 && dias <= 35;
     }).toList();
 
@@ -1306,11 +1663,11 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     } else if (_ordenacaoRetencao == 'maior_ticket') {
       listaExibida.sort((a, b) => _obterTicketMedio(b, mapaVisitasSempre, mapaGastosSempre).compareTo(_obterTicketMedio(a, mapaVisitasSempre, mapaGastosSempre)));
     } else if (_ordenacaoRetencao == 'mais_antigas') {
-      listaExibida.sort((a, b) => _diasDesdeUltimaRef(b, hojeZerado).compareTo(_diasDesdeUltimaRef(a, hojeZerado)));
+      listaExibida.sort((a, b) => _diasDesdeUltimaRef(b, hojeZerado, metricas).compareTo(_diasDesdeUltimaRef(a, hojeZerado, metricas)));
     } else {
       listaExibida.sort((a, b) {
-        final dA = _diasDesdeUltimaRef(a, hojeZerado);
-        final dB = _diasDesdeUltimaRef(b, hojeZerado);
+        final dA = _diasDesdeUltimaRef(a, hojeZerado, metricas);
+        final dB = _diasDesdeUltimaRef(b, hojeZerado, metricas);
         final quenteA = dA >= 20 && dA <= 35;
         final quenteB = dB >= 20 && dB <= 35;
         if (quenteA != quenteB) return quenteA ? -1 : 1;
@@ -1448,7 +1805,7 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
                   itemCount: listaExibida.length,
                   itemBuilder: (context, index) {
                     final c = listaExibida[index];
-                    return _buildCartaoRetencao(c, hojeZerado, idsVip.contains(c.id), _obterTicketMedio(c, mapaVisitasSempre, mapaGastosSempre));
+                    return _buildCartaoRetencao(c, hojeZerado, idsVip.contains(c.id), _obterTicketMedio(c, mapaVisitasSempre, mapaGastosSempre), metricas, carregandoMetricas);
                   },
                 ),
         ),
@@ -1496,27 +1853,34 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
     );
   }
 
-  Widget _buildCartaoRetencao(Cliente cliente, DateTime hojeZerado, bool ehVip, double ticketMedio) {
-    final dias = _diasDesdeUltimaRef(cliente, hojeZerado);
+  Widget _buildCartaoRetencao(
+    Cliente cliente,
+    DateTime hojeZerado,
+    bool ehVip,
+    double ticketMedio,
+    _MetricasClientesCalculadas metricas,
+    bool carregandoMetricas,
+  ) {
+    final dias = _diasDesdeUltimaRef(cliente, hojeZerado, metricas);
     final pausada = _estaPausada(cliente.id);
     final diasChamada = _diasDesdeUltimaChamada(cliente.id, hojeZerado);
     final chamadaRecente = !pausada && diasChamada != null && diasChamada < 15;
     final ehQuente = dias >= 20 && dias <= 35;
 
     final Color corBorda = chamadaRecente ? _borderAccent : (pausada ? Colors.grey.shade300 : (ehQuente ? Colors.orange.shade300 : Colors.red.shade200));
-    final ultimosServicos = _ultimosServicosPorCliente[cliente.id];
+    final ultimosServicos = metricas.ultimosServicosPorCliente[cliente.id];
     final ticketTexto = ticketMedio > 0 ? ' • Ticket R\$ ${ticketMedio.toStringAsFixed(0)}' : '';
     final diasSufixo = (chamadaRecente || pausada) ? ' • ${dias}d' : '';
 
-    Widget badgeDireita;
+    Widget badgeStatus;
     if (pausada) {
-      badgeDireita = Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(10)), child: Text('⏸ Pausada', style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold, fontSize: 10.5)));
+      badgeStatus = Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(8)), child: Text('⏸ Pausada', style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold, fontSize: 10.5)));
     } else if (chamadaRecente) {
-      badgeDireita = Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.green.shade200)), child: Text(_rotuloChamadaRecente(diasChamada ?? 0), style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.bold, fontSize: 10.5)));
+      badgeStatus = Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.shade200)), child: Text(_rotuloChamadaRecente(diasChamada ?? 0), style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.bold, fontSize: 10.5)));
     } else if (ehQuente) {
-      badgeDireita = Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.orange.shade200)), child: Text('🔥 $dias dias', style: TextStyle(color: Colors.orange.shade900, fontWeight: FontWeight.bold, fontSize: 10.5)));
+      badgeStatus = Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.orange.shade200)), child: Text('🔥 $dias dias', style: TextStyle(color: Colors.orange.shade900, fontWeight: FontWeight.bold, fontSize: 10.5)));
     } else {
-      badgeDireita = Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.red.shade200)), child: Text('⏳ $dias dias (CRÍTICO)', style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.bold, fontSize: 10.5)));
+      badgeStatus = Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.red.shade200)), child: Text('⏳ $dias dias (CRÍTICO)', style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.bold, fontSize: 10.5)));
     }
 
     return Card(
@@ -1535,39 +1899,45 @@ class _ClientesScreenState extends ConsumerState<ClientesScreen> with SingleTick
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    CircleAvatar(radius: 20, backgroundColor: _lightAccent, child: Text(_obterIniciais(cliente.nome), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: _primaryColor))),
+                    CircleAvatar(radius: 19, backgroundColor: _lightAccent, child: Text(_obterIniciais(cliente.nome), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: _primaryColor))),
                     if (chamadaRecente)
-                      Positioned(right: -2, bottom: -2, child: Container(width: 16, height: 16, decoration: BoxDecoration(color: Colors.green.shade600, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: const Icon(Icons.check, size: 10, color: Colors.white)))
+                      Positioned(right: -2, bottom: -2, child: Container(width: 15, height: 15, decoration: BoxDecoration(color: Colors.green.shade600, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: const Icon(Icons.check, size: 9, color: Colors.white)))
                     else if (ehVip)
-                      Positioned(right: -2, bottom: -2, child: Container(width: 16, height: 16, decoration: BoxDecoration(color: Colors.amber.shade700, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: const Icon(Icons.star, size: 10, color: Colors.white))),
+                      Positioned(right: -2, bottom: -2, child: Container(width: 15, height: 15, decoration: BoxDecoration(color: Colors.amber.shade700, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.8)), child: const Icon(Icons.star, size: 9, color: Colors.white))),
                   ],
                 ),
-                const SizedBox(width: 11),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      // Nome completo com largura livre
+                      Text(
+                        cliente.nome,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1F2A22), height: 1.2),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 5),
+                      // Badges VIP + Status/Dias abaixo do nome (nunca espremem o sobrenome)
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Flexible(child: Text(cliente.nome, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF1F2A22)), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                                if (ehVip) ...[
-                                  const SizedBox(width: 6),
-                                  Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.amber.shade100, borderRadius: BorderRadius.circular(6)), child: Text('★ VIP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade900))),
-                                ],
-                              ],
+                          badgeStatus,
+                          if (ehVip)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              decoration: BoxDecoration(color: Colors.amber.shade100, borderRadius: BorderRadius.circular(8)),
+                              child: Text('★ VIP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade900)),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          badgeDireita,
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 5),
                       Text('${_formatarTelefone(cliente.telefone)}$ticketTexto$diasSufixo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade700), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 4),
-                      if (_carregandoMetricas)
+                      const SizedBox(height: 3),
+                      if (carregandoMetricas)
                         const Text('Carregando últimos procedimentos...', style: TextStyle(fontSize: 11.5, color: Colors.grey))
                       else if (ultimosServicos != null && ultimosServicos.isNotEmpty)
                         Text('💅 Último: $ultimosServicos', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade800), maxLines: 1, overflow: TextOverflow.ellipsis)
